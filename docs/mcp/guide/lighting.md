@@ -1,0 +1,101 @@
+# Lighting: tiles, capsule and contact shadows, OIT, hair, area lights, IES profiles, sky, light effects
+
+For agents: what to set and how to check it. The full reference is `docs/rendering/lighting.md`.
+
+## Setting
+
+- Aim: a directional, spot or area `light`'s `direction` is local, the way the light travels; the
+  GameObject's rotation turns it. `create_entity` gives `[0, -1, 0]` (straight down, not Unity's
+  forward +Z), so a rotation such as `{"euler": [-35, 35, 0]}` tilts that down vector:
+  `get_entity` still reads `direction [0, -1, 0]`. Aim with one of them: a slanted key light is
+  `direction [0.4, -0.8, -0.4]` at no rotation. A light whose world direction points up (from below the floor) casts no
+  shadow on it; Lua `Light:getWorldDirection()` reads the result.
+
+- Light Mode: `set_project_settings` `graphics.light_mode` automatic (default: Tiled on the Medium
+  tier and above, Per Object on Low), per_object, tiled. Tiled draws every point and spot light per
+  pixel from screen tiles (up to 32 a tile, 256 a view); a scene of directional lights alone stays
+  per object.
+- Capsule shadows: add a `capsuleshadowcaster` component to the character's root
+  (`add_component`), give it `capsules` with `set_properties` or run `eval_lua`
+  `CapsuleShadowCaster(scene, entity):fitToSkeleton()` on a humanoid; `castShadows`:
+  `capsules_only` takes its meshes out of the shadow maps. Turn them on with `set_scene_settings`
+  `capsule_shadows_enabled: true` (`capsule_shadow_intensity`, `capsule_shadow_softness`). The main
+  directional light needs `shadows: true`.
+- Contact shadows: `set_properties` on a directional or spot `light` with `shadows: true`:
+  `contactShadows: true`, `contactShadowLength` (metres), `contactShadowThickness` (metres),
+  `contactShadowSampleCount` 8..16. Off on the Low tier.
+- Order Independent transparency: `set_properties` on the `camera`:
+  `transparencyMode: "order_independent"`, `oitWeightScale`. Only alpha-blended materials take it.
+- Area Light (a soft panel, window or screen): a `light` with `type: "area"` (`add_component` then
+  `set_properties`), `areaShape` `rectangle` (`areaWidth`, `areaHeight`) or `disc` (`areaRadius`),
+  in metres: the transform's scale does not size it. It lights only in front of its face, along
+  `direction`. `intensity` is the face's brightness: `intensityUnit: "nits"` (or `set_light_unit`
+  `nits`) for physical units; 1 m x 1 m at 1 lights like a point light of 1 far in front. `shadows:
+  true` draws one 120 degree map. Lit Quality Standard approximates the highlight; High is exact
+  (LTC).
+- IES Profile (a real luminaire's beam): copy the `.ies` file in with `import_files`, then
+  `set_properties` `iesProfile: "assets/lights/name.ies"` on a spot or point light; it turns with the
+  light (vertical angle 0 along `direction`) and `intensity` stays its peak (the asset Inspector shows
+  the file's peak candela). Files with `TILT=INCLUDE`, a tilt file or a photometric type other than C
+  are refused, and the error names which.
+- Hair: the material's `pbr.hair.enabled: true` (the Inspector's Shading Model: Hair) and its
+  `primaryColor`, `primaryShift`, `primaryWidth`, `secondaryColor`, `secondaryShift`,
+  `secondaryWidth`, `rotation`, `flowMap`.
+- A Skybox with an HDR image (.hdr, .exr) whose sun casts no shadow: `set_scene_settings`
+  `extract_sun: {remove_sun_disc: true}` creates or aligns the main Directional Light (direction,
+  colour, intensity; lux when the light is in lux) and clamps the sun out of the sky's lighting.
+  Refused when the sky has no distinct sun (its brightest spot under 20x its mean): place the light
+  by hand.
+- Ambient light by facing (sky above, ground below) instead of the sky image: `set_scene_settings`
+  `ambient_mode: "gradient"` with `ambient_sky_color`, `ambient_equator_color`,
+  `ambient_ground_color` (sRGB). The default `color` lights with `global_illumination_color` /
+  `_intensity`, and Lit under a sky image with the image.
+
+- Sky: a hidden sky (`skybox.visible` false, Lua `Skybox.visible`) or one on an inactive entity
+  draws nothing and feeds no reflection probe; a hidden one keeps lighting the scene. It draws
+  after the opaque objects (only the pixels they leave are shaded), first under a camera without
+  `depthTest`. On mobile and web, `library:panoramic_sky` with the `VERTEX_MAPPING` feature
+  (Per-Vertex Mapping) costs one texture read a pixel. Unity's rotations: `docs/unity-glossary.md`.
+
+## Checking
+
+- `get_render_stats` `lighting`: `light_mode`, `tier`, `tiles` (`active`, `lights`,
+  `max_per_tile`, `average_per_tile`, `dropped_from_view`, `dropped_from_tiles`),
+  `capsule_shadows` (`casters`, `capsules`), `contact_shadows` (`width`, `height` of the mask),
+  `oit` (`active`, `fallback`: the device lacks half-float targets and the camera draws Sorted,
+  `draws`), `passes` (`contact_shadows_ms`, `oit_accumulation_ms`; null until `get_gpu_passes`
+  turns GPU timing on).
+- A capsule character's moves leave `get_shadow_stats` `passes` at 0 with `capsules_only`.
+- Look at it: `screenshot`.
+
+## Baked lighting
+
+- A Mixed light (`light` `bakeMode: "mixed"`, point and spot lights only) takes its shadows from
+  static geometry from the scene's bake. The order: the static meshes contribute (`set_properties`
+  `mesh` `contributeBakedLighting: true`; a model without a second UV set needs
+  `set_model_import_settings` `generate_lightmap_uvs: true`), then the lights, then
+  `bake_lighting`, then `get_lighting_info`: every Mixed light `bake_state: "baked"` and no
+  findings. Look at it with `set_scene_camera` `display: {draw_mode: "baked_shadow_mask"}`.
+- What needs a bake again: moving a Mixed light, its `range`, `shadowSourceRadius` or `bakeBounce`,
+  and moving, changing, adding or removing a contributor or the bake settings. `set_properties`
+  says so in `next`, and `get_lighting_info` lists the light as `stale` with its reasons. Colour,
+  intensity, effect, pattern, `indirectMultiplier` and `bounceTint` need no bake: never call
+  `bake_lighting` for them.
+- A `bake_lighting` result with `status: "running"` and a `job_id`: poll `get_job` with that id;
+  calling `bake_lighting` again does not make it faster.
+- A `bake_lighting` error or a finding names its fix (the `set_properties` or `bake_lighting
+  settings` call): make it, then bake once.
+- A light that should flicker, pulse, strobe or flash (a candle, fire, torch, failing fluorescent
+  tube, lightning, passing clouds): `apply_light_preset` with the look's id (no `preset`: the list
+  with what each sets), with `entity` on an existing Light, without to create one. It sets the
+  Light's `effect`, an animated multiplier on its intensity that runs from the game time on every
+  platform: it needs no bake and no script, so never animate `intensity` from Lua for it.
+- An effect's speed, depth or step rate: `set_properties` on the `light`: `effectSpeed`,
+  `effectMinimum` (the lowest multiplier), `effectPhase`, `effectRate` (steps a second of
+  `flicker`, `random`, `strobe`), `effectSeed`.
+- In edit mode an effect holds its value at time 0, so a screenshot shows no flicker. Verify it in
+  numbers: `get_lighting_info` `sample_effect: {seconds: 5}` gives each light's `min`, `max`,
+  `mean` and `changes_per_second` without Play (`min` equal to `max`: it does not move). In Play,
+  `effect_value` is the multiplier now.
+- A finding `effect_flash_rate`: a `strobe` or `flicker` light dims below half brightness more than
+  3 times a second, a seizure risk: tell the user, with its `fix`.

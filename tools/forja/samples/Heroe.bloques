@@ -1,0 +1,21 @@
+{"version":1,"is2D":true,"triggers":[
+ {"trig":"start","body":[
+   {"t":"log","expr":{"e":"str","v":"¡Empieza el juego!"}},
+   {"t":"set","target":{"e":"gvar","name":"puntos"},"op":"=","expr":{"e":"num","v":0}},
+   {"t":"let","name":"vueltas","expr":{"e":"num","v":0}},
+   {"t":"repeat","n":{"e":"num","v":3},"body":[{"t":"set","target":{"e":"var","name":"vueltas"},"op":"+=","expr":{"e":"num","v":1}}]},
+   {"t":"log","expr":{"e":"arith","op":"+","a":{"e":"str","v":"vueltas: "},"b":{"e":"var","name":"vueltas"}}},
+   {"t":"if","branches":[{"cond":{"e":"cmp","op":">","a":{"e":"var","name":"vueltas"},"b":{"e":"num","v":2}},"body":[{"t":"log","expr":{"e":"str","v":"más de 2"}}]},{"body":[{"t":"log","expr":{"e":"str","v":"pocas"}}]}]},
+   {"t":"callFunc","name":"saludar","arg":{"e":"num","v":7}},
+   {"t":"call","target":{"e":"sys"},"fn":"System.broadcast","args":[{"e":"str","v":"empezar"}]}
+ ]},
+ {"trig":"update","body":[{"t":"call","target":{"e":"self"},"fn":"Unity.walk","args":[{"e":"num","v":5}]}]},
+ {"trig":"keydown","key":"Space","body":[{"t":"call","target":{"e":"self"},"fn":"Unity.jump","args":[{"e":"num","v":6}]},{"t":"log","expr":{"e":"str","v":"salto"}}]},
+ {"trig":"touch","filter":"Moneda","body":[
+   {"t":"set","target":{"e":"gvar","name":"puntos"},"op":"+=","expr":{"e":"num","v":1}},
+   {"t":"call","target":{"e":"param","name":"Colisionador"},"fn":"Unity.destroy","args":[{"e":"num","v":0}]},
+   {"t":"log","expr":{"e":"arith","op":"+","a":{"e":"str","v":"puntos: "},"b":{"e":"gvar","name":"puntos"}}}]},
+ {"trig":"every","sec":0.5,"body":[{"t":"wait","secs":{"e":"num","v":0.1}},{"t":"log","expr":{"e":"str","v":"tic"}}]},
+ {"trig":"func","fname":"saludar","body":[{"t":"log","expr":{"e":"arith","op":"+","a":{"e":"str","v":"hola con "},"b":{"e":"param","name":"Valor"}}}]},
+ {"trig":"broadcast","msg":"empezar","body":[{"t":"log","expr":{"e":"str","v":"recibí empezar"}},{"t":"set","target":{"e":"self"},"prop":"Unity.x","op":"+=","expr":{"e":"num","v":1}}]}
+]}

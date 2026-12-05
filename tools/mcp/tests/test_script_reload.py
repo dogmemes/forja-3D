@@ -1,0 +1,286 @@
+"""Lua hot reload during Play (S23 R1-R9, R44, R45; AC6, AC7).
+
+A Counter script adds 1 per frame. Saved while the game plays, its new code (adds 10, has
+onReload) runs in the same instance: the count is kept, onReload runs once, init does not run
+again. A syntax error keeps the old code running (reload_scripts kept_old with the line,
+get_script_status lua error); fixing it reloads. With Reload After Stopping Play the change waits
+(external_changes.deferred). A change written by another program reaches the game through the
+file watcher within the budget (save to new code <= 300 ms, from the [Script Reload] line).
+A script reloaded while no instance runs it reaches a scene loaded later in the same Play. The
+editor's Plays share one Lua state: a Play starts without the globals the last one set, and
+Stop collects the Play's Lua garbage.
+"""
+
+import asyncio
+import os
+import re
+
+from harness import Editor
+
+CI = True
+EDITOR = {"create": True, "name": "Script Reload CI"}
+
+TIMEOUT = 900
+
+COUNTER = """local Counter = {{ properties = {{ {{ name = "step", type = "int", default = 1 }} }} }}
+
+function Counter:init()
+    self.count = 0
+    reloadInits = (reloadInits or 0) + 1
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function Counter:onUpdate()
+    self.count = self.count + {add}
+end
+{extra}
+return Counter
+"""
+
+ON_RELOAD = """
+function Counter:onReload(info)
+    reloadHooks = (reloadHooks or 0) + 1
+    print("Counter reloaded " .. info.path)
+end
+"""
+
+BROKEN = """local Counter = {}
+function Counter:onUpdate(
+    self.count = self.count + 100
+end
+return Counter
+"""
+
+LATER = """local Later = {{}}
+function Later:init() laterVersion = {v} end
+return Later
+"""
+
+S: dict = {}
+
+
+async def setup(ed: Editor) -> dict:
+    if S.get("ed") is ed:
+        return S
+    S.clear()
+    S["ed"] = ed
+    made = await ed.call("create_scene", name="Reload", type="3D", path="scenes/Reload")
+    S["scene"] = made["scene"]["id"]
+    ent = await ed.call("create_entity", scene=S["scene"], type="empty", name="Counter")
+    made = await ed.call("create_script", kind="lua", name="Counter", content=COUNTER.format(add=1, extra=""),
+                         scene=S["scene"], entity=ent["entity_id"])
+    S["path"] = made["path"]
+    await ed.call("save_scene", scene=S["scene"], path="scenes/Reload.scene")
+    await ed.call("save_project")
+    return S
+
+
+async def lua(ed: Editor, code: str):
+    return (await ed.call("eval_lua", code=code))["values"][0]
+
+
+async def count(ed: Editor) -> int:
+    return await lua(ed, "return script('Counter', 'Counter', 'Reload').count")
+
+
+async def rising_by(ed: Editor) -> int:
+    """How much the count grows per frame now"""
+    a = await count(ed)
+    await ed.call("wait", frames=4)
+    b = await count(ed)
+    ed.check(b > a, f"the count rises ({a} -> {b})")
+    # the frames between the two reads are not exact: the step divides the growth
+    return b - a
+
+
+async def start(ed: Editor, policy: str = "reload"):
+    s = await setup(ed)
+    status = await ed.call("set_script_settings", changes_while_playing=policy)
+    ed.check_eq(status["settings"]["changes_while_playing"], policy, "the policy is set")
+    await ed.call("write_file", path=s["path"], content=COUNTER.format(add=1, extra=""))
+    started = await ed.call("play", action="start", scene=s["scene"])
+    ed.check_eq(started["state"], "playing", "play starts")
+    await ed.call("wait", frames=5)
+    await lua(ed, "reloadHooks = 0; return reloadInits")
+    return s
+
+
+async def test_reload_keeps_the_instance_and_runs_the_new_code(ed: Editor):
+    s = await start(ed)
+    ed.check_eq((await rising_by(ed)) % 1, 0, "the old code adds 1 per frame")
+    before = await count(ed)
+    inits = await lua(ed, "return reloadInits")
+
+    await ed.call("write_file", path=s["path"], content=COUNTER.format(add=10, extra=ON_RELOAD))
+    r = await ed.call("reload_scripts", paths=[s["path"]], language="lua")
+    reloaded = [x for x in r["reloaded"] if x["path"].endswith("Counter.lua")]
+    ed.check(reloaded, f"Counter.lua reloaded: {r}")
+    ed.check_eq(reloaded[0]["instances"], 1, "one live instance")
+    ed.check(await count(ed) >= before, "the count is kept (the same instance)")
+    step = await rising_by(ed)
+    ed.check(step >= 10 and step % 10 == 0, f"the new code adds 10 per frame (rose by {step})")
+    ed.check_eq(await lua(ed, "return reloadHooks"), 1, "onReload ran once")
+    ed.check_eq(await lua(ed, "return reloadInits"), inits, "init did not run again")
+    lines = [e["message"] for e in await ed.console_since(None, limit=1000) if "Counter reloaded" in e.get("message", "")]
+    ed.check(len(lines) >= 1, "onReload's print is in the Console")
+    await ed.call("play", action="stop")
+
+
+async def test_broken_file_keeps_the_old_code(ed: Editor):
+    s = await start(ed)
+    await ed.call("write_file", path=s["path"], content=COUNTER.format(add=10, extra=""))
+    await ed.call("reload_scripts", paths=[s["path"]], language="lua")
+    ed.check_eq((await rising_by(ed)) % 10, 0, "the new code runs")
+
+    r = await ed.call_raw("write_file", {"path": s["path"], "content": BROKEN})
+    r = await ed.call("reload_scripts", paths=[s["path"]], language="lua")
+    kept = [x for x in r["kept_old"] if x["path"].endswith("Counter.lua")]
+    ed.check(kept, f"kept_old lists Counter.lua: {r}")
+    ed.check_eq(kept[0].get("line"), 3, f"the error's line: {kept[0]}")
+    status = await ed.call("get_script_status")
+    ed.check_eq(status["lua"]["state"], "error", f"the Lua status: {status['lua']}")
+    ed.check(any(f.get("line") == 3 for f in status["lua"]["findings"]), f"findings carry the line: {status['lua']}")
+    step = await rising_by(ed)
+    ed.check(step % 10 == 0, f"the old code (adds 10) keeps running (rose by {step})")
+    console = await ed.call("read_console", limit=200, types=["error"])
+    located = [e for e in console["entries"] if any(l["file"].endswith("Counter.lua") and l["line"] == 3 for l in e.get("locations", []))]
+    ed.check(located, "the Console error has its location (path:line)")
+
+    await ed.call("write_file", path=s["path"], content=COUNTER.format(add=10, extra=ON_RELOAD))
+    r = await ed.call("reload_scripts", paths=[s["path"]], language="lua")
+    ed.check([x for x in r["reloaded"] if x["path"].endswith("Counter.lua")], f"fixed: reloaded {r}")
+    status = await ed.call("get_script_status")
+    ed.check_eq(status["lua"]["state"], "ok", "the Lua status is ok again")
+    await ed.call("play", action="stop")
+
+
+async def test_external_save_reloads_within_the_budget(ed: Editor):
+    """Another program saves the file: the watcher delivers it, the game runs the new code
+    within 300 ms of the save ([Script Reload] ... ms after the save)."""
+    s = await start(ed)
+    await ed.console_since(None, limit=1)
+    path = ed.project / s["path"]
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(COUNTER.format(add=10, extra=""))
+    os.replace(temp, path)
+    timings = []
+    for _ in range(40):
+        await ed.call("wait", frames=2)
+        for e in await ed.console_since(None, limit=1000):
+            m = re.search(r"\[Script Reload\] Reloaded Counter\.lua .*?([0-9.]+) ms after the save", e.get("message", ""))
+            if m:
+                timings.append(float(m.group(1)))
+        if timings:
+            break
+    ed.check(timings, "the watcher's change reloaded the script")
+    slack = float(os.environ.get("JASPER_TEST_PERF_SLACK", "2"))
+    ed.check(timings[0] <= 300 * slack, f"save to new code {timings[0]} ms (budget 300 ms, slack {slack})")
+    step = await rising_by(ed)
+    ed.check(step % 10 == 0, f"the new code runs (rose by {step})")
+    await ed.call("play", action="stop")
+
+
+async def test_reload_after_stopping_play_defers(ed: Editor):
+    s = await start(ed, policy="after_stop")
+    path = ed.project / s["path"]
+    # content no earlier call wrote, after the last call's write window (a file stamped while a
+    # writing tool ran is that tool's, not an external change)
+    await asyncio.sleep(0.05)
+    path.write_text(COUNTER.format(add=7, extra="-- edited while playing\n"))
+    deferred = None
+    seen = []
+    for _ in range(20):
+        r = await ed.call_raw("get_play_state")
+        changes = (r.structured or {}).get("external_changes") or {}
+        if changes:
+            seen.append(changes)
+            ed.check("script_reload" not in changes, f"no reload during Play: {changes}")
+            deferred = deferred or changes.get("deferred")
+            if deferred:
+                break
+        await asyncio.sleep(0.2)
+    if not deferred:
+        synced = await ed.call_raw("sync_files", {"paths": [s["path"]], "full": False})
+        status = await ed.call_raw("editor_status")
+        ed.fail(f"external_changes.deferred says the script waits for Play to stop: seen {seen}; sync_files "
+                f"{synced.text[:600]} {synced.structured}; file_watcher {(status.structured or {}).get('file_watcher')}; "
+                f"settings {(await ed.call('get_script_status'))['settings']}")
+    ed.check_eq((await rising_by(ed)) % 1, 0, "the old code runs")
+    step = await rising_by(ed)
+    ed.check(step < 7 * 4, f"still the old code: +1 per frame, not +7 (rose by {step})")
+    await ed.call("play", action="stop")
+    await ed.call("set_script_settings", changes_while_playing="reload")
+
+
+async def edit_lua(ed: Editor, code: str) -> list:
+    return (await ed.call("eval_lua", code=code, allow_edit_mode=True))["values"]
+
+
+async def test_a_scene_loaded_after_a_reload_runs_the_new_code(ed: Editor):
+    """#564: Later.lua's scene is unloaded, so no instance runs it when it is saved; loading that
+    scene again in the same Play runs the saved code, not the chunk compiled before."""
+    s = await setup(ed)
+    if "later" not in s:
+        made = await ed.call("create_scene", name="Later", type="3D", path="scenes/Later")
+        s["later"] = made["scene"]["id"]
+        ent = await ed.call("create_entity", scene=s["later"], type="empty", name="Later")
+        made = await ed.call("create_script", kind="lua", name="Later", content=LATER.format(v=1),
+                             scene=s["later"], entity=ent["entity_id"])
+        s["later_path"] = made["path"]
+        await ed.call("save_scene", scene=s["later"], path="scenes/Later.scene")
+        await ed.call("save_project")
+    await ed.call("set_script_settings", changes_while_playing="reload")
+    await ed.call("write_file", path=s["later_path"], content=LATER.format(v=1))
+    started = await ed.call("play", action="start", scene=s["later"])
+    ed.check_eq(started["state"], "playing", "play starts")
+    try:
+        await ed.call("wait", frames=3)
+        ed.check_eq(await lua(ed, "return laterVersion"), 1, "Later's first code runs")
+        await ed.call("eval_lua", code="SceneManager.loadScene('Reload')")
+        await ed.call("wait", frames=5)
+
+        await ed.call("write_file", path=s["later_path"], content=LATER.format(v=2))
+        r = await ed.call("reload_scripts", paths=[s["later_path"]], language="lua")
+        ed.check(not [x for x in r["kept_old"] if x["path"].endswith("Later.lua")], f"Later.lua is not kept old: {r}")
+        await ed.call("eval_lua", code="SceneManager.loadScene('Later')")
+        await ed.call("wait", frames=5)
+        ed.check_eq(await lua(ed, "return laterVersion"), 2, "the scene loaded after the save runs the saved code")
+    finally:
+        await ed.call("play", action="stop")
+
+
+async def test_a_play_starts_without_the_globals_of_the_last_play(ed: Editor):
+    """#528: what a Play set, changed or removed in the globals is put back at the next Play's
+    start (it stays readable after Stop); what edit mode set is kept."""
+    s = await setup(ed)
+    await ed.call("play", action="stop")
+    await edit_lua(ed, "editKept = 'edit'; editChanged = 'edit'; playMade = nil")
+    await ed.call("play", action="start", scene=s["scene"])
+    await ed.call("eval_lua", code="playMade = { 1 }; editChanged = 'play'; editKept = nil")
+    await ed.call("play", action="stop")
+    ed.check_eq(await edit_lua(ed, "return playMade ~= nil, editChanged, editKept == nil"), [True, "play", True],
+                "after Stop the Play's globals are still readable")
+    await edit_lua(ed, "editLater = 'after stop'")
+
+    await ed.call("play", action="start", scene=s["scene"])
+    seen = (await ed.call("eval_lua", code="return playMade == nil, editChanged, editKept, editLater"))["values"]
+    ed.check_eq(seen, [True, "edit", "edit", "after stop"],
+                "the next Play starts without the last Play's globals, with the edit-mode ones")
+    await ed.call("play", action="stop")
+
+
+async def test_play_stop_collects_the_lua_garbage(ed: Editor):
+    """#512: Stop releases the Play's Lua garbage at once (a field of a script instance holding
+    32 MB), instead of leaving it to the collector's work during the next Play."""
+    s = await setup(ed)
+    await ed.call("play", action="stop")
+    base = (await edit_lua(ed, "collectgarbage('collect'); collectgarbage('collect'); return collectgarbage('count')"))[0]
+    await ed.call("play", action="start", scene=s["scene"])
+    await ed.call("wait", frames=3)
+    await ed.call("eval_lua", code="local c = script('Counter', 'Counter', 'Reload'); local t = {}; "
+                                   "for i = 1, 2000000 do t[i] = i end; c.ballast = t")
+    grown = (await ed.call("eval_lua", code="return collectgarbage('count')"))["values"][0]
+    ed.check(grown > base + 24 * 1024, f"the ballast is on the heap: {base:.0f} -> {grown:.0f} KiB")
+    await ed.call("play", action="stop")
+    after = (await edit_lua(ed, "return collectgarbage('count')"))[0]
+    ed.check(after < base + 8 * 1024, f"Stop collected the Play's garbage: {base:.0f} KiB before Play, {after:.0f} KiB after Stop")

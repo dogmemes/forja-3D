@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- Forja 3D logo: a forged cube with a spark. -->
+<svg width="1250pt" height="1250pt" viewBox="0 0 1250 1250" version="1.1" xmlns="http://www.w3.org/2000/svg">
+<g stroke="#ffffff" stroke-width="110" stroke-linejoin="round" fill="#ffffff">
+<path d="M625 230 L975 432 L975 888 L625 1090 L275 888 L275 432 Z"/>
+<path d="M1040 120 L1080 230 L1190 270 L1080 310 L1040 420 L1000 310 L890 270 L1000 230 Z"/>
+</g>
+<g stroke="#000000" stroke-width="36" stroke-linejoin="round">
+<path fill="#7ff7c4" d="M625 250 L955 440 L625 630 L295 440 Z"/>
+<path fill="#1aa7ff" d="M295 440 L625 630 L625 1070 L295 880 Z"/>
+<path fill="#0e6fb5" d="M625 630 L955 440 L955 880 L625 1070 Z"/>
+<path fill="#ffd43b" d="M1040 150 L1072 238 L1160 270 L1072 302 L1040 390 L1008 302 L920 270 L1008 238 Z"/>
+</g>
+<path fill="#ffffff" stroke="#000000" stroke-width="0.05" stroke-linejoin="round" transform="matrix(330 190 0 440 295 440)" d="M0.27 0.17 H0.8 V0.32 H0.45 V0.43 H0.7 V0.57 H0.45 V0.83 H0.27 Z"/>
+</svg>

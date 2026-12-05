@@ -1,0 +1,77 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// The prebuilt macOS bundle (mobile-shipping spec 6.6): the privacy manifest in
+// Contents/Resources and the project's Info.plist entries, before the signature.
+
+#include "support/TestTempDir.h"
+
+#include "Exporter.h"
+#include "platform/MacBundle.h"
+
+#include <gtest/gtest.h>
+
+#include <fstream>
+#include <iterator>
+
+namespace MacBundleTest_cpp {
+
+namespace fs = std::filesystem;
+using namespace jasperengine::editor;
+using jasperengine::test::TestTempDir;
+
+}  // namespace MacBundleTest_cpp
+
+namespace mac_bundle_test {
+
+    std::string readBundleFile(const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+
+}
+
+namespace MacBundleTest_cpp {
+
+using namespace mac_bundle_test;
+
+// red before mobile-shipping: the bundle had neither (the source export's Xcode app had the entries)
+TEST(MacBundle, PrivacyManifestAndPlistEntries) {
+    TestTempDir dir("mac-bundle");
+    const fs::path bundle = dir / "Game.app";
+    TestTempDir::write(bundle / "Contents/MacOS/jasperengine-player", "player");
+    platform::MacBundleSettings settings;
+    settings.bundleName = "Game";
+    settings.executable = "Game";
+    settings.bundleIdentifier = "com.example.game";
+    settings.version = "1.0";
+    settings.build = "1";
+    settings.privacyManifest = "<plist version=\"1.0\"><dict/></plist>\n";
+    NativePlistValue value;
+    value.text = "Game Center friends";
+    const std::map<std::string, NativePlistValue> entries = {{"NSGKFriendListUsageDescription", value}};
+    settings.customizePlist = [&entries](std::string& plist) { Exporter::applyNativePlistEntries(plist, entries, ""); };
+    std::vector<BuildWarning> warnings;
+    std::string error;
+    ASSERT_TRUE(platform::finishMacBundle(bundle, settings, warnings, error)) << error;
+    EXPECT_EQ(readBundleFile(bundle / "Contents/Resources/PrivacyInfo.xcprivacy"), settings.privacyManifest);
+    const std::string plist = readBundleFile(bundle / "Contents/Info.plist");
+    EXPECT_NE(plist.find("<key>NSGKFriendListUsageDescription</key>\n\t<string>Game Center friends</string>"), std::string::npos) << plist;
+    EXPECT_NE(plist.find("<key>CFBundleIdentifier</key>"), std::string::npos);
+}
+
+}  // namespace MacBundleTest_cpp
+
+namespace MacBundleTest_cpp {
+
+// a Developer ID signature gets a secure timestamp, which notarization requires (red before: the
+// bundle was signed without one, and notarytool refused it); an ad hoc signature takes none
+TEST(MacBundle, ADeveloperIdSignatureIsTimestamped) {
+    const std::vector<std::string> developerId = platform::codesignArguments("codesign", "Developer ID Application: Example (TEAM123456)", "Game.app");
+    EXPECT_EQ(developerId, (std::vector<std::string>{"codesign", "--force", "--deep", "--options", "runtime", "--timestamp", "--sign",
+                                                     "Developer ID Application: Example (TEAM123456)", "Game.app"}));
+    const std::vector<std::string> adHoc = platform::codesignArguments("codesign", "-", "Game.app");
+    EXPECT_EQ(adHoc, (std::vector<std::string>{"codesign", "--force", "--deep", "--options", "runtime", "--sign", "-", "Game.app"}));
+}
+
+}  // namespace MacBundleTest_cpp

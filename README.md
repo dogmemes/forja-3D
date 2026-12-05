@@ -31,7 +31,7 @@ Forja 3D es el hermano en 3D de **Forja 2D**: el mismo estilo y la misma forma d
 
 ## Descargar
 
-Ve a [Actions > Forja 3D (Windows)](https://github.com/dogmemes/forja-3D/actions/workflows/forja3d-windows.yml), abre la última compilación que terminó bien y descarga **Forja3D-windows-x64** en *Artifacts*.
+Ve a [Actions > Forja 3D (Windows)](https://github.com/dogmemes/forja-3D/actions/workflows/forja3d-windows.yml), abre la última compilación que terminó bien y descarga **Forja3D-windows-x64** en *Artifacts*, descomprímelo y abre `Forja3D.exe`.
 
 ## Cómo programar
 

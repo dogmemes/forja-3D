@@ -3,14 +3,14 @@
 Forja 3D es un fork de JasperEngine con el look de Forja y scripts estilo Unity en cuatro lenguajes.
 
 ## Cómo se usa
-1. En la ventana **Project**, clic derecho en la carpeta Lua > **Create > Forja** > *Script C#*, *Python*, *Java* o *C++*
+1. En la ventana **Proyecto**, clic derecho en la carpeta Lua (o el botón **+**) > **Crear** > *Script C# (Forja)*, *Bloques*, *Python*, *Java* o *C++ (Forja)*. También está en el menú **Forja > Crear**. Los scripts de Lua, C++ nativo y HTML quedan en **Crear > Otros scripts**
    (o crea tú el archivo: `Jugador.cs`, `Jugador.py`, `Jugador.java` o `Jugador.fcpp`).
 2. Escribe la clase como en Unity: `class Jugador : MonoBehaviour` (C#), `class Jugador(MonoBehaviour):` (Python),
    `class Jugador extends MonoBehaviour` (Java) o `class Jugador : public MonoBehaviour` (C++).
    **El nombre de la clase y el del archivo tienen que ser iguales.**
 3. Al guardar, Forja crea `Jugador.lua` al lado: ese es el script que pones en el objeto (Add Component > Scripts).
    Si hay un error, sale en la Consola con su línea (`Forja: Jugador.py:12: Falta ':' al final de la línea`).
-4. **Forja > Convertir todos los scripts** (Ctrl+Shift+B) los vuelve a convertir todos.
+4. **Forja > Convertir todos los scripts** los vuelve a convertir todos.
 
 Los scripts de C++ de Forja usan la extensión `.fcpp`, para no confundirse con los scripts C++ nativos del motor.
 
@@ -32,8 +32,9 @@ Los scripts de C++ de Forja usan la extensión `.fcpp`, para no confundirse con 
 
 ## Cómo funciona
 `editor/resources/forja/ForjaLang.lua` convierte los cuatro lenguajes a Lua (todo pasa por un mismo árbol) y
-`Forja.lua` da los nombres de Unity sobre la API Lua del motor. El editor los copia a la carpeta Lua de cada proyecto
-(`util/ForjaScripts.cpp`) y convierte al guardar (`reload/HotReloadService.cpp`). Las pruebas: `lua5.4 tools/forja/run_tests.lua`
+`Forja.lua` da los nombres de Unity sobre la API Lua del motor. Los dos van dentro del programa, no en tu proyecto:
+`Forja.lua` lo da el motor en `require("Forja")` (también en los juegos exportados, `engine/core/script/LuaBinding.cpp`) y
+ForjaLang lo usa el editor (`util/ForjaScripts.cpp`), que convierte al guardar (`reload/HotReloadService.cpp`). Las pruebas: `lua5.4 tools/forja/run_tests.lua`
 desde `tools/forja` (corre ejemplos de los cuatro lenguajes en un motor falso). Tras cambiar los `.lua` de
 `editor/resources/forja`, corre `python3 tools/forja/gen_kit_header.py`.
 
@@ -41,7 +42,7 @@ desde `tools/forja` (corre ejemplos de los cuatro lenguajes en un motor falso). 
 
 Igual que en Forja 2D: bloques de colores que se arrastran, sin escribir código.
 
-1. **Recursos > Create > Forja > Bloques (juego 3D)** (o *juego 2D*) crea `NuevosBloques.bloques`.
+1. En la ventana **Proyecto**: **Crear > Bloques (juego 3D)** (o *juego 2D*) pide el nombre y crea `NuevosBloques.bloques`.
 2. Doble clic en el archivo abre el **editor de bloques**:
    - **+ Disparador**: "Al empezar", "Cada cuadro", "Al chocar", "Al tocar (trigger)", "Al presionar tecla", "Al recibir mensaje", "Al hacer clic", "Al destruirse"...
    - La paleta de la izquierda tiene las categorías (Movimiento, Control, Variables, Objetos, Sonido y animación, Escena). Arrastra un bloque al disparador o haz clic en él para ponerlo debajo del bloque elegido.

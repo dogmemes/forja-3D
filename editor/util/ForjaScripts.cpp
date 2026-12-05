@@ -1,6 +1,7 @@
 // Forja 3D: ver ForjaScripts.h
 // SPDX-License-Identifier: MIT
 
+#include <fstream>
 #include "ForjaScripts.h"
 
 #include "DocumentFile.h"
@@ -128,10 +129,30 @@ bool ForjaScripts::convert(Project& project, const fs::path& source, fs::path& o
     return writeIfDifferent(output, lua);
 }
 
+// Forja.lua ahora viene dentro del motor (require("Forja")) y el menú es parte del editor: los
+// archivos que las versiones anteriores copiaban al proyecto se quitan, solo si son esas copias
 void ForjaScripts::ensureRuntime(Project& project) {
     const fs::path luaRoot = project.getLuaPath();
     if (luaRoot.empty()) return;
-    writeIfDifferent(luaRoot / "Forja.lua", kitText(forja_runtime_lua, forja_runtime_lua_len));
-    writeIfDifferent(luaRoot / "ForjaLang.lua", kitText(forja_lang_lua, forja_lang_lua_len));
-    writeIfDifferent(luaRoot / "Editor" / "ForjaMenu.lua", kitText(forja_menu_lua, forja_menu_lua_len));
+    const std::pair<fs::path, const char*> old[] = {
+        {luaRoot / "Forja.lua", "-- Forja 3D - Forja.lua:"},
+        {luaRoot / "ForjaLang.lua", "-- Forja 3D - ForjaLang:"},
+        {luaRoot / "Editor" / "ForjaMenu.lua", "-- Forja 3D: menú de los scripts"},
+    };
+    std::error_code ec;
+    for (const auto& [path, header] : old) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) continue;
+        std::string first;
+        std::getline(in, first);
+        in.close();
+        if (first.rfind(header, 0) != 0) continue;
+        fs::remove(path, ec);
+        fs::path meta = path;
+        meta += ".meta";
+        if (fs::exists(meta, ec)) fs::remove(meta, ec);
+    }
+    // la carpeta Editor que se creó solo para el menú, si quedó vacía
+    const fs::path editorDir = luaRoot / "Editor";
+    if (fs::is_directory(editorDir, ec) && fs::is_empty(editorDir, ec)) fs::remove(editorDir, ec);
 }

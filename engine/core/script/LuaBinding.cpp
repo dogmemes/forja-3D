@@ -10,6 +10,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "LuaBinding.h"
+#include "ForjaRuntime_lua.h"   // Forja 3D
+#include <cstring>
 #include "log/Logger.h"
 #include "diag/HangWatchdog.h"
 #include "LuaWatchdog.h"
@@ -1158,6 +1160,14 @@ int LuaBinding::moduleLoader(lua_State *L) {
         return 1;
     }
     
+    // Forja 3D: require("Forja") (lo usan los scripts escritos en C#, Python, Java, C++ o bloques)
+    // viene dentro del motor, así no hace falta un Forja.lua en cada proyecto (uno del proyecto gana)
+    if (std::strcmp(lua_tostring(L, 1), "Forja") == 0) {
+        const int status = luaL_loadbuffer(L, reinterpret_cast<const char*>(forja_runtime_lua), forja_runtime_lua_len, "@Forja.lua");
+        if (status == LUA_OK && pushPreviewEnvironment(L) && !lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
+        return 1;
+    }
+
     lua_pushstring(L, "\n\tno file in assets directory");
     
     return 1;

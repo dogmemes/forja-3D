@@ -63,7 +63,7 @@ step_editor() {
     rm -rf "$INSTALL"
     cmake --install "$EDITOR_TREE" --strip
     "$PY" tools/ci/check-notices.py --installed "$(ci_native "$INSTALL/bin")"
-    [[ -f "$INSTALL/bin/jasperengine-editor-cmd.exe" ]] || { echo "no jasperengine-editor-cmd.exe in $INSTALL/bin" >&2; exit 1; }
+    [[ -f "$INSTALL/bin/Forja3D-cmd.exe" ]] || { echo "no Forja3D-cmd.exe in $INSTALL/bin" >&2; exit 1; }
     ccache --show-stats 2>/dev/null | grep -E 'Hits|Misses' || true
 }
 
@@ -137,7 +137,7 @@ step_tests() {
 
 step_package() {
     local version="$1" cache="$EDITOR_TREE/CMakeCache.txt"
-    [[ -f "$INSTALL/bin/jasperengine-editor.exe" && -f "$cache" ]] || { echo "no editor in $INSTALL: run tools/ci/windows.sh editor first" >&2; exit 1; }
+    [[ -f "$INSTALL/bin/Forja3D.exe" && -f "$cache" ]] || { echo "no editor in $INSTALL: run tools/ci/windows.sh editor first" >&2; exit 1; }
     # a release ships what its name says, and without the unit tests' seams in the engine (JASPERENGINE_TESTS
     # compiles test hooks into jasperengine.dll: engine/CMakeLists.txt)
     cache_has "$cache" 'JASPERENGINE_TESTS:BOOL=OFF' || { echo "the editor was built with its tests: build it with EDITOR_TESTS=0 to package it" >&2; exit 1; }
@@ -176,7 +176,7 @@ case "$STEP" in
         [[ $# -ge 1 && $# -le 2 ]] || usage
         ci_msvc
         export CI_LOG_COMMAND
-        tools/ci/compile-smoke.sh "$INSTALL/bin/jasperengine-editor-cmd.exe" windows "$@" ;;
+        tools/ci/compile-smoke.sh "$INSTALL/bin/Forja3D-cmd.exe" windows "$@" ;;
     package) [[ $# == 1 ]] || usage; ci_logged windows-package step_package "$1" ;;
     check-cli) [[ $# -le 1 ]] || usage; ci_logged windows-check-cli step_check_cli "${1:-}" ;;
     *) usage ;;

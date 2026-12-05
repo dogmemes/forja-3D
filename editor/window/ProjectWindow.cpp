@@ -19,6 +19,7 @@
 #include "procmat/ProceduralMaterialKind.h"
 #include "ProjectWindow.h"
 #include "ForjaBlocksWindow.h"
+#include "ForjaCreate.h"
 #include "particles/ParticleEffectCodec.h"
 #include "pixelart/particles/PixelParticlePresets.h"
 #include "pixelart/particles/PixelPresetCreate.h"
@@ -1474,11 +1475,21 @@ void editor::ProjectWindow::createPixelParticleEffect(const std::string& preset,
 
 // The Create items for `directory` (the one list, AssetCreateMenu), then the imports
 void editor::ProjectWindow::renderCreateItems(const fs::path& directory) {
+    // Forja 3D: la carpeta, después los scripts de Forja (lo principal) y los demás scripts en "Otros scripts"
+    const auto otherScript = [](AssetCreateKind kind) {
+        return kind == AssetCreateKind::LuaScript || kind == AssetCreateKind::CppScript || kind == AssetCreateKind::CppSource ||
+               kind == AssetCreateKind::CppHeader || kind == AssetCreateKind::HtmlDocument;
+    };
+    for (int pass = 0; pass < 3; pass++) {
     for (const AssetCreateItem& item : assetCreateItems()) {
+        // pasada 0: la carpeta y Forja; 1: "Otros scripts" (submenú); 2: el resto
+        if (pass == 0 && item.kind != AssetCreateKind::Folder) continue;
+        if (pass == 1 && !otherScript(item.kind)) continue;
+        if (pass == 2 && (item.kind == AssetCreateKind::Folder || otherScript(item.kind))) continue;
         if (item.kind == AssetCreateKind::AnimationClip && !animationClipAppHooks().createClipAsset) {
             continue;
         }
-        if (item.separatorBefore) ImGui::Separator();
+        if (item.separatorBefore && pass != 1) ImGui::Separator();
         // a Lua script lives in the Lua directory (create_script refuses one elsewhere)
         const std::string refused = item.kind == AssetCreateKind::LuaScript ? luaScriptRefusal(directory) : std::string();
         const std::string label = std::string(item.icon) + " " + item.label;
@@ -1498,6 +1509,15 @@ void editor::ProjectWindow::renderCreateItems(const fs::path& directory) {
         if (chosen) {
             createAsset(item.kind, directory);
             ImGui::CloseCurrentPopup();
+        }
+    }
+        if (pass == 0) {
+            ImGui::Separator();
+            ForjaCreate::menuItems(project, directory, luaScriptRefusal(directory));
+            ImGui::Separator();
+            if (!ImGui::BeginMenu(ICON_FA_FILE_CODE " Otros scripts (Lua, C++ nativo, HTML)")) pass = 1;   // salta el submenú
+        } else if (pass == 1) {
+            ImGui::EndMenu();
         }
     }
     // Particle Effect > Pixel > <preset> (S49 R20): a .particles asset of a pixel preset here

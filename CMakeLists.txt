@@ -209,8 +209,8 @@ if(WIN32)
         JASPERENGINE_EDITOR_ICON_OBJECTS
         jasperengine-editor
         "jasperengine-editor.ico"
-        "jasperengine-editor.exe"
-        "JasperEngine Editor"
+        "Forja3D.exe"
+        "Forja 3D"
     )
 endif()
 
@@ -1232,6 +1232,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/ForjaIdioma.cpp
     ${EDITOR_DIR}/window/ForjaBlocksEditor.cpp
     ${EDITOR_DIR}/window/ForjaBlocksWindow.cpp
+    ${EDITOR_DIR}/window/ForjaCreate.cpp
     ${EDITOR_DIR}/util/ExternalCodeEditor.cpp
     ${EDITOR_DIR}/util/LuaApiData.cpp
     ${EDITOR_DIR}/util/NumericExpression.cpp
@@ -2145,6 +2146,8 @@ target_link_libraries(jasperengine-editor PRIVATE jasperengine-editor-objects)
 
 if(WIN32)
     jasperengine_add_windows_manifest(jasperengine-editor)
+    # Forja 3D: el ejecutable se llama Forja3D.exe (el target de CMake sigue siendo jasperengine-editor)
+    set_target_properties(jasperengine-editor PROPERTIES OUTPUT_NAME "Forja3D")
 endif()
 
 if(PLATFORM_PROPERTIES_FLAGS)
@@ -2339,8 +2342,8 @@ if(WIN32)
         JASPERENGINE_EDITOR_CMD_ICON_OBJECTS
         jasperengine-editor-cmd
         "jasperengine-editor-cmd.ico"
-        "jasperengine-editor-cmd.exe"
-        "JasperEngine Editor (command line)"
+        "Forja3D-cmd.exe"
+        "Forja 3D (linea de comandos)"
     )
 
     add_executable(
@@ -2355,6 +2358,7 @@ if(WIN32)
     configure_jasperengine_editor_target(jasperengine-editor-cmd)
     target_link_libraries(jasperengine-editor-cmd PRIVATE jasperengine-editor-objects)
     jasperengine_add_windows_manifest(jasperengine-editor-cmd)
+    set_target_properties(jasperengine-editor-cmd PROPERTIES OUTPUT_NAME "Forja3D-cmd")
     add_dependencies(jasperengine-editor-cmd copy_jasperengine_editor_engine)
     list(APPEND JASPERENGINE_EDITOR_INSTALL_TARGETS jasperengine-editor-cmd)
 endif()

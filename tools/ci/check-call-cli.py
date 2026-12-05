@@ -19,7 +19,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-NAMES = ("jasperengine-editor-cmd.exe", "jasperengine-editor.exe", "jasperengine-editor")
+NAMES = ("Forja3D-cmd.exe", "Forja3D.exe", "jasperengine-editor-cmd.exe", "jasperengine-editor.exe", "jasperengine-editor")
 
 
 def find_editor(start: Path) -> Path:

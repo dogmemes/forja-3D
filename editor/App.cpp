@@ -193,6 +193,7 @@
 #include "Out.h"
 #include "window/HumanoidConvertDialog.h"
 #include "window/ForjaBlocksWindow.h"
+#include "window/ForjaCreate.h"
 #include "util/ForjaIdioma.h"
 #include "AppSettings.h"
 #include "Theme.h"
@@ -1814,6 +1815,13 @@ void editor::App::showImGuiMenu(const PlatformMenuModel& menu){
         }
         // Forja 3D: se junta con el menú Forja de los scripts (mismo nombre: ImGui agrega al mismo menú)
         if (ImGui::BeginMenu("Forja")) {
+            const bool ready = !project.getLuaPath().empty();
+            if (ImGui::BeginMenu("Crear", ready)) {
+                ForjaCreate::menuItems(&project, projectWindow ? projectWindow->createTargetDirectory() : project.getLuaPath(), std::string());
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem("Convertir todos los scripts", nullptr, false, ready)) ForjaCreate::convertAll(project);
+            ImGui::Separator();
             if (ImGui::MenuItem("Editor en español", nullptr, ForjaIdioma::spanish())) ForjaIdioma::setSpanish(!ForjaIdioma::spanish());
             ImGui::EndMenu();
         }
@@ -3428,6 +3436,7 @@ void editor::App::show(){
     avatarWindow->show();
     HumanoidConvertDialog::draw(&project);
     ForjaBlocksWindow::draw(&project);   // Forja 3D: el editor de bloques
+    ForjaCreate::draw(&project);         // Forja 3D: el nombre de un script de Forja nuevo
     ReduceKeysDialog::draw(&project);
     poseAnimationWindow->show();
     // the Scene views posing its character: a selection elsewhere leaves posing, ghosts go

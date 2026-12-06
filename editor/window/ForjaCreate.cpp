@@ -12,6 +12,7 @@
 #include "Project.h"
 #include "util/FileUtils.h"
 #include "util/ForjaScripts.h"
+#include "util/ForjaIdioma.h"
 #include "window/CodeEditor.h"
 
 #include "external/IconsFontAwesome6.h"
@@ -34,9 +35,9 @@ namespace {
     };
 
     constexpr KindInfo KINDS[] = {
-        {ForjaCreate::Kind::CSharp, ICON_FA_FILE_CODE " Script C# (Forja)", ".cs", "NuevoScript"},
         {ForjaCreate::Kind::Blocks3D, ICON_FA_PUZZLE_PIECE " Bloques (juego 3D)", ".bloques", "NuevosBloques"},
         {ForjaCreate::Kind::Blocks2D, ICON_FA_PUZZLE_PIECE " Bloques (juego 2D)", ".bloques", "NuevosBloques"},
+        {ForjaCreate::Kind::CSharp, ICON_FA_FILE_CODE " Script C# (Forja)", ".cs", "NuevoScript"},
         {ForjaCreate::Kind::Python, ICON_FA_FILE_CODE " Script Python", ".py", "NuevoScript"},
         {ForjaCreate::Kind::Java, ICON_FA_FILE_CODE " Script Java", ".java", "NuevoScript"},
         {ForjaCreate::Kind::Cpp, ICON_FA_FILE_CODE " Script C++ (Forja)", ".fcpp", "NuevoScript"},
@@ -171,9 +172,16 @@ public:
 
 }
 
+bool ForjaCreate::otherLanguages() { return ForjaIdioma::pref("otros_lenguajes", "0") == "1"; }
+
+void ForjaCreate::setOtherLanguages(bool on) { ForjaIdioma::setPref("otros_lenguajes", on ? "1" : "0"); }
+
 void ForjaCreate::menuItems(Project* project, const fs::path& directory, const std::string& refusal) {
+    const bool others = otherLanguages();
     for (const KindInfo& k : KINDS) {
-        if (k.kind == Kind::Python) ImGui::Separator();
+        const bool blocks = k.kind == Kind::Blocks3D || k.kind == Kind::Blocks2D;
+        if (!blocks && !others) continue;
+        if (k.kind == Kind::Python || k.kind == Kind::CSharp) ImGui::Separator();
         if (ImGui::MenuItem(k.label, nullptr, false, refusal.empty())) {
             start(project, k.kind, directory);
             ImGui::CloseCurrentPopup();
@@ -201,7 +209,7 @@ void ForjaCreate::start(Project* project, Kind kind, const fs::path& directory) 
 void ForjaCreate::draw(Project* project) {
     Pending& p = pending();
     if (!p.open) return;
-    const char* title = "Nuevo script de Forja###ForjaCreate";
+    const char* title = (p.kind == ForjaCreate::Kind::Blocks3D || p.kind == ForjaCreate::Kind::Blocks2D) ? "Nuevos bloques###ForjaCreate" : "Nuevo script###ForjaCreate";
     if (!ImGui::IsPopupOpen(title)) {
         ImGui::OpenPopup(title);
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));

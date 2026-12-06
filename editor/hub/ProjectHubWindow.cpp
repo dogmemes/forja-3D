@@ -224,21 +224,28 @@ void ProjectHubWindow::show() {
 
 void ProjectHubWindow::drawNavigation() {
     ImGui::BeginChild("##hubNavigation", ImVec2(Theme::dpi(190.0f), 0), ImGuiChildFlags_Borders);
+    // Forja 3D: la marca arriba, grande, como en Forja 2D
+    ImGui::SetWindowFontScale(1.6f);
+    ImGui::TextColored(ImVec4(0.10f, 0.65f, 1.0f, 1.0f), ICON_FA_CUBE);
+    ImGui::SameLine();
     ImGui::TextUnformatted("Forja 3D");
-    ImGui::TextDisabled("Project Hub");
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::TextDisabled("tus juegos 2D y 3D");
+    ImGui::Spacing();
     ImGui::Separator();
+    ImGui::Spacing();
     struct Item {
         const char* label;
         Page page;
     };
-    for (const Item& item : {Item{ICON_FA_FOLDER_OPEN "  Projects", Page::Projects}, Item{ICON_FA_PLUS "  New Project", Page::NewProject},
-                             Item{ICON_FA_FOLDER "  Open", Page::Open}, Item{ICON_FA_DOWNLOAD "  Import", Page::Import}}) {
-        if (ImGui::Selectable(item.label, page == item.page, 0, ImVec2(0, ImGui::GetFrameHeight()))) page = item.page;
+    for (const Item& item : {Item{ICON_FA_FOLDER_OPEN "  Proyectos", Page::Projects}, Item{ICON_FA_PLUS "  Nuevo proyecto", Page::NewProject},
+                             Item{ICON_FA_FOLDER "  Abrir carpeta", Page::Open}, Item{ICON_FA_DOWNLOAD "  Importar .zip", Page::Import}}) {
+        if (ImGui::Selectable(item.label, page == item.page, 0, ImVec2(0, ImGui::GetFrameHeight() * 1.5f))) page = item.page;
         UIProbe::item("hub.page." + std::to_string((int)item.page));
     }
     if (actions.hasProject && actions.hasProject()) {
         ImGui::Separator();
-        if (ImGui::Selectable(ICON_FA_ARROW_LEFT "  Back to Project (Esc)")) close();
+        if (ImGui::Selectable(ICON_FA_ARROW_LEFT "  Volver al proyecto (Esc)")) close();
     }
     ImGui::EndChild();
 }
@@ -292,11 +299,18 @@ void ProjectHubWindow::drawLeftovers() {
 }
 
 void ProjectHubWindow::drawProjects() {
-    ImGui::TextUnformatted("Projects");
+    ImGui::SetWindowFontScale(1.5f);
+    ImGui::TextUnformatted("Proyectos");
+    ImGui::SetWindowFontScale(1.0f);
+    // el botón principal, arriba a la derecha (como en Forja 2D)
+    ImGui::SameLine(ImGui::GetContentRegionMax().x - Theme::dpi(170.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.65f, 1.0f, 1.0f));
+    if (ImGui::Button(ICON_FA_PLUS " Nuevo proyecto", ImVec2(Theme::dpi(170.0f), 0))) page = Page::NewProject;
+    ImGui::PopStyleColor();
     ImGui::SetNextItemWidth(Theme::dpi(260.0f));
-    ImGui::InputTextWithHint("##hubSearch", ICON_FA_MAGNIFYING_GLASS " Search", search.data(), search.size());
+    ImGui::InputTextWithHint("##hubSearch", ICON_FA_MAGNIFYING_GLASS " Buscar", search.data(), search.size());
     ImGui::SameLine();
-    static const char* const kSorts[] = {"Last Opened", "Name"};
+    static const char* const kSorts[] = {"Más recientes", "Por nombre"};
     int sortIndex = (int)sort;
     ImGui::SetNextItemWidth(Theme::dpi(130.0f));
     if (ImGui::Combo("##hubSort", &sortIndex, kSorts, 2)) sort = (hub::recent::Sort)sortIndex;
@@ -307,7 +321,7 @@ void ProjectHubWindow::drawProjects() {
     std::vector<hub::RecentProject> records = AppSettings::getRecentProjectRecords();
     const std::vector<hub::RecentProject> rows = hub::recent::listed(records, sort, search.data());
     if (rows.empty()) {
-        textfit::wrappedDisabled(records.empty() ? "No recent projects: make one in New Project, or Open or Import one." : "No project matches.");
+        textfit::wrappedDisabled(records.empty() ? "Aún no tienes proyectos: crea uno con Nuevo proyecto, o abre o importa uno." : "Ningún proyecto con ese nombre.");
         return;
     }
     const auto now = std::chrono::system_clock::now();
@@ -323,24 +337,24 @@ void ProjectHubWindow::drawProjects() {
         const ImVec2 rowMin = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::Selectable("##row", false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
                                                ImVec2(0, rowHeight + ImGui::GetStyle().ItemSpacing.y));
-        const bool open = clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+        const bool open = clicked;   // Forja 3D: un toque abre (como en Forja 2D)
         if (ImGui::BeginPopupContextItem("##projectMenu")) {
             if (ImGui::MenuItem(
 #ifdef __APPLE__
-                    "Show in Finder"
+                    "Mostrar en Finder"
 #else
-                    "Show in Explorer"
+                    "Abrir la carpeta del proyecto"
 #endif
                     , nullptr, false, !missing)) {
                 std::string error;
                 if (!Platform::openWithSystemDefault(FileUtils::pathToUtf8(project.path), &error)) projectsMessage = error;
             }
-            if (ImGui::MenuItem("Open Without Last Scene", nullptr, false, !missing) && actions.openProject) actions.openProject(project.path, true);
-            if (ImGui::MenuItem(project.pinned ? "Unpin" : "Pin")) {
+            if (ImGui::MenuItem("Abrir sin la última escena", nullptr, false, !missing) && actions.openProject) actions.openProject(project.path, true);
+            if (ImGui::MenuItem(project.pinned ? "Desfijar" : "Fijar arriba")) {
                 hub::recent::setPinned(records, project.path, !project.pinned);
                 changed = true;
             }
-            if (ImGui::MenuItem("Remove from List")) {
+            if (ImGui::MenuItem("Quitar de la lista")) {
                 hub::recent::remove(records, project.path);
                 changed = true;
             }
@@ -362,7 +376,7 @@ void ProjectHubWindow::drawProjects() {
         // the text keeps clear of the buttons at the row's end: a long name or path ends with an
         // ellipsis (the whole of it in a tooltip) instead of running under them
         const ImGuiStyle& style = ImGui::GetStyle();
-        const float buttons = missing ? ImGui::CalcTextSize("Locate...").x + ImGui::CalcTextSize("Remove from List").x + 4.0f * style.FramePadding.x +
+        const float buttons = missing ? ImGui::CalcTextSize("Buscar...").x + ImGui::CalcTextSize("Quitar de la lista").x + 4.0f * style.FramePadding.x +
                                             2.0f * style.ItemSpacing.x
                                       : pinWidth + style.ItemSpacing.x;
         const float textWidth = std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().x - buttons);
@@ -370,13 +384,13 @@ void ProjectHubWindow::drawProjects() {
         textfit::text((std::string(project.pinned ? ICON_FA_THUMBTACK " " : "") + project.name).c_str(), textWidth);
         ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
         textfit::text(FileUtils::pathToUtf8(project.path).c_str(), textWidth);
-        textfit::text(missing ? "Missing: moved or deleted" : hub::recent::openedAgo(project.lastOpened, now).c_str(), textWidth);
+        textfit::text(missing ? "No está: se movió o se borró" : hub::recent::openedAgo(project.lastOpened, now).c_str(), textWidth);
         ImGui::PopStyleColor();
         ImGui::EndGroup();
         if (missing) {
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::SmallButton("Locate...")) {
+            if (ImGui::SmallButton("Buscar...")) {
                 const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(project.path.parent_path()), FILE_DIALOG_ALL, true);
                 if (!picked.empty()) {
                     const fs::path dir = FileUtils::pathFromUtf8(picked);
@@ -384,12 +398,12 @@ void ProjectHubWindow::drawProjects() {
                         hub::recent::relocate(records, project.path, dir);
                         changed = true;
                     } else {
-                        projectsMessage = "Not a Forja 3D project: " + picked;
+                        projectsMessage = "No es un proyecto de Forja 3D: " + picked;
                     }
                 }
             }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Remove from List")) {
+            if (ImGui::SmallButton("Quitar de la lista")) {
                 hub::recent::remove(records, project.path);
                 changed = true;
             }
@@ -400,7 +414,7 @@ void ProjectHubWindow::drawProjects() {
                 hub::recent::setPinned(records, project.path, !project.pinned);
                 changed = true;
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(project.pinned ? "Unpin" : "Pin to the top");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(project.pinned ? "Desfijar" : "Fijar arriba");
         }
         ImGui::PopID();
         if (open && !missing && actions.openProject) actions.openProject(project.path, false);
@@ -417,7 +431,9 @@ void ProjectHubWindow::drawNewProject() {
         createMessage = errors.empty() ? std::string() : errors.front();
         if (!hub::templates::find(templateList, selectedTemplate) && !templateList.empty()) selectedTemplate = templateList.front().id;
     }
-    ImGui::TextUnformatted("New Project");
+    ImGui::SetWindowFontScale(1.5f);
+    ImGui::TextUnformatted("Nuevo proyecto");
+    ImGui::SetWindowFontScale(1.0f);
     ImGui::Separator();
     for (int section = 0; section < 2; section++) {
         const bool builtIn = section == 0;
@@ -429,9 +445,9 @@ void ProjectHubWindow::drawNewProject() {
             texts.push_back({t.name, t.description});
         }
         if (shown.empty() && builtIn) continue;
-        ImGui::SeparatorText(builtIn ? "Built-in" : "My Templates");
+        ImGui::SeparatorText(builtIn ? "Plantillas de Forja" : "Mis plantillas");
         if (shown.empty()) {
-            ImGui::TextWrapped("File > Save Project as Template... adds the open project here.");
+            ImGui::TextWrapped("Archivo > Guardar proyecto como plantilla... agrega aquí el proyecto abierto.");
             continue;
         }
         const hub::TemplateCardGrid grid = hub::layoutTemplateCards(texts, ImGui::GetContentRegionAvail().x);
@@ -478,14 +494,14 @@ void ProjectHubWindow::drawNewProject() {
         ImGui::Dummy(grid.size);
     }
     ImGui::Separator();
-    ImGui::TextUnformatted("Project Name");
+    ImGui::TextUnformatted("Nombre del proyecto");
     ImGui::SetNextItemWidth(std::min(Theme::dpi(320.0f), ImGui::GetContentRegionAvail().x));
     ImGui::InputText("##hubProjectName", projectName.data(), projectName.size());
-    ImGui::TextUnformatted("Location");
-    ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Browse..."));
+    ImGui::TextUnformatted("Ubicación");
+    ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Buscar..."));
     ImGui::InputText("##hubLocation", location.data(), location.size());
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##location")) {
+    if (ImGui::Button("Buscar...##location")) {
         const std::string picked = FileDialogs::openFileDialog(location.data(), FILE_DIALOG_ALL, true);
         if (!picked.empty()) copyPath(location, FileUtils::pathFromUtf8(picked));
     }
@@ -496,7 +512,7 @@ void ProjectHubWindow::drawNewProject() {
     const std::vector<pixelart::PixelArtScreen>& bases = pixelart::presetBaseResolutions();
     const bool customBase = pixelArtBase < 0 || pixelArtBase >= (int)bases.size();
     if (chosen && chosen->pixelArt) {
-        ImGui::TextUnformatted("Base Resolution");
+        ImGui::TextUnformatted("Resolución base");
         ImGui::SetNextItemWidth(Theme::dpi(160.0f));
         const std::string current = customBase ? std::string("Custom")
                                                : std::to_string(bases[(size_t)pixelArtBase].width) + "x" + std::to_string(bases[(size_t)pixelArtBase].height);
@@ -518,12 +534,12 @@ void ProjectHubWindow::drawNewProject() {
             customBaseWidth = std::clamp(customBaseWidth, 16, 4096);
             customBaseHeight = std::clamp(customBaseHeight, 16, 4096);
         }
-        textfit::wrappedDisabled("The art's resolution; the window opens at 4x.");
+        textfit::wrappedDisabled("La resolución del dibujo; la ventana se abre a 4x.");
     }
     if (!problem.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), problem.c_str());
     else textfit::wrappedDisabled(FileUtils::pathToUtf8(parent / hub::folderName(projectName.data())).c_str());
     ImGui::BeginDisabled(!problem.empty() || !chosen);
-    if (ImGui::Button("Create", ImVec2(Theme::dpi(120.0f), 0)) && chosen && actions.createProject) {
+    if (ImGui::Button("Crear proyecto", ImVec2(Theme::dpi(160.0f), 0)) && chosen && actions.createProject) {
         std::error_code ec;
         fs::create_directories(parent, ec);
         AppSettings::setHubLastLocation(parent);
@@ -541,7 +557,7 @@ void ProjectHubWindow::drawNewProject() {
 void ProjectHubWindow::openFolder(const fs::path& dir) {
     std::error_code ec;
     if (!fs::exists(dir / "project.yaml", ec)) {
-        openMessage = "Not a Forja 3D project: " + FileUtils::pathToUtf8(dir) + " has no project.yaml.";
+        openMessage = "No es un proyecto de Forja 3D: " + FileUtils::pathToUtf8(dir) + " no tiene project.yaml.";
         return;
     }
     openMessage.clear();
@@ -549,10 +565,10 @@ void ProjectHubWindow::openFolder(const fs::path& dir) {
 }
 
 void ProjectHubWindow::drawOpen() {
-    ImGui::TextUnformatted("Open");
+    ImGui::TextUnformatted("Abrir carpeta");
     ImGui::Separator();
-    ImGui::TextWrapped("A Forja 3D project is a folder with a project.yaml.");
-    if (ImGui::Button("Open Folder...", ImVec2(Theme::dpi(160.0f), 0))) {
+    ImGui::TextWrapped("Un proyecto de Forja 3D es una carpeta con un project.yaml.");
+    if (ImGui::Button("Elegir carpeta...", ImVec2(Theme::dpi(160.0f), 0))) {
         const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(defaultLocation()), FILE_DIALOG_ALL, true);
         if (!picked.empty()) openFolder(FileUtils::pathFromUtf8(picked));
     }
@@ -560,12 +576,12 @@ void ProjectHubWindow::drawOpen() {
 }
 
 void ProjectHubWindow::drawImport() {
-    ImGui::TextUnformatted("Import");
+    ImGui::TextUnformatted("Importar .zip");
     ImGui::Separator();
     drawLeftovers();
     const bool running = import.running();
     ImGui::BeginDisabled(running);
-    if (ImGui::Button("From Zip...")) {
+    if (ImGui::Button("Elegir .zip...")) {
         const std::string picked = FileDialogs::openFileDialogFiltered(FileUtils::pathToUtf8(defaultLocation()), "Zip archives", "zip");
         if (!picked.empty()) std::snprintf(importSource.data(), importSource.size(), "%s", picked.c_str());
     }
@@ -573,12 +589,12 @@ void ProjectHubWindow::drawImport() {
     textfit::wrappedDisabled("or a Git URL (https://, ssh://, user@host:path):");
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##importSource", "https://github.com/team/game.git or a .zip", importSource.data(), importSource.size());
-    ImGui::TextUnformatted("Into");
+    ImGui::TextUnformatted("En");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Browse..."));
+    ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Buscar..."));
     ImGui::InputText("##importLocation", importLocation.data(), importLocation.size());
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##importLocation")) {
+    if (ImGui::Button("Buscar...##importLocation")) {
         const std::string picked = FileDialogs::openFileDialog(importLocation.data(), FILE_DIALOG_ALL, true);
         if (!picked.empty()) copyPath(importLocation, FileUtils::pathFromUtf8(picked));
     }
@@ -587,7 +603,7 @@ void ProjectHubWindow::drawImport() {
     const bool sourceOk = hub::ProjectImporter::isZipSource(source) || hub::isAcceptedGitUrl(source, why);
     if (!source.empty() && !sourceOk) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), why.c_str());
     ImGui::BeginDisabled(source.empty() || !sourceOk);
-    if (ImGui::Button("Import", ImVec2(Theme::dpi(120.0f), 0))) {
+    if (ImGui::Button("Importar", ImVec2(Theme::dpi(120.0f), 0))) {
         const fs::path parent = FileUtils::pathFromUtf8(importLocation.data());
         std::error_code ec;
         fs::create_directories(parent, ec);

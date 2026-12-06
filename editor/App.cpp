@@ -194,6 +194,7 @@
 #include "window/HumanoidConvertDialog.h"
 #include "window/ForjaBlocksWindow.h"
 #include "window/ForjaCreate.h"
+#include "window/ForjaPanels.h"
 #include "util/ForjaIdioma.h"
 #include "AppSettings.h"
 #include "Theme.h"
@@ -1821,6 +1822,11 @@ void editor::App::showImGuiMenu(const PlatformMenuModel& menu){
                 ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Convertir todos los scripts", nullptr, false, ready)) ForjaCreate::convertAll(project);
+            if (ImGui::MenuItem("Mostrar otros lenguajes (C#, Python, Java, C++, Lua)", nullptr, ForjaCreate::otherLanguages()))
+                ForjaCreate::setOtherLanguages(!ForjaCreate::otherLanguages());
+            ImGui::Separator();
+            if (ImGui::MenuItem("Recursos", nullptr, ForjaPanels::resourcesOpen())) ForjaPanels::setResourcesOpen(!ForjaPanels::resourcesOpen());
+            if (ImGui::MenuItem("Tablero de escenas", nullptr, ForjaPanels::boardOpen())) ForjaPanels::setBoardOpen(!ForjaPanels::boardOpen());
             ImGui::Separator();
             if (ImGui::MenuItem("Editor en español", nullptr, ForjaIdioma::spanish())) ForjaIdioma::setSpanish(!ForjaIdioma::spanish());
             ImGui::EndMenu();
@@ -2604,6 +2610,7 @@ void editor::App::buildDefaultLayout(){
     ImGui::DockBuilderDockWindow(AnimatorWindow::WINDOW_NAME, dock_id_middle_bottom);
     ImGui::DockBuilderDockWindow(NoiseGraphWindow::WINDOW_NAME, dock_id_middle_bottom);
     ImGui::DockBuilderDockWindow(PoseAnimationWindow::WINDOW_NAME, dock_id_middle_bottom);
+    ImGui::DockBuilderDockWindow(ForjaPanels::RESOURCES_WINDOW, dock_id_middle_bottom);   // Forja 3D
 
     // Hierarchy top-left; the Scene tabs and Game view fill the centre.
     ImGui::DockBuilderSplitNode(dock_id_left, ImGuiDir_Left, 0.0f, &dock_id_left_top, &dock_id_middle_top);
@@ -2611,6 +2618,7 @@ void editor::App::buildDefaultLayout(){
     ImGui::DockBuilderSetNodeSize(dock_id_middle_top, ImVec2(viewport.x - rightWidth - leftWidth, viewport.y - bottomHeight));
     ImGui::DockBuilderDockWindow(HierarchyWindow::WINDOW_NAME, dock_id_left_top);
     ImGui::DockBuilderDockWindow("Game", dock_id_middle_top);
+    ImGui::DockBuilderDockWindow(ForjaPanels::BOARD_WINDOW, dock_id_middle_top);   // Forja 3D
     // Texture Synthesis is mostly a preview: a tab next to the Scene and Game views
     ImGui::DockBuilderDockWindow(TextureSynthesisWindow::WINDOW_NAME, dock_id_middle_top);
     // the Audio Mixer's strips want the width of the views
@@ -3437,6 +3445,7 @@ void editor::App::show(){
     HumanoidConvertDialog::draw(&project);
     ForjaBlocksWindow::draw(&project);   // Forja 3D: el editor de bloques
     ForjaCreate::draw(&project);         // Forja 3D: el nombre de un script de Forja nuevo
+    ForjaPanels::draw(&project, hierarchyWindow);   // Forja 3D: Recursos (abajo) y Tablero de escenas
     ReduceKeysDialog::draw(&project);
     poseAnimationWindow->show();
     // the Scene views posing its character: a selection elsewhere leaves posing, ghosts go

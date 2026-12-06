@@ -324,6 +324,8 @@ namespace jasperengine::editor{
         static bool isCreateEntryAvailable(const CreateMenuEntry& entry, SceneType sceneType);
         // Creates the entry in the selected scene; parent NULL_ENTITY = scene root
         void createGameObject(const CreateMenuEntry& entry, Entity parent = NULL_ENTITY, bool addToPrefab = false);
+        // Forja 3D (panel Recursos): pone en la escena un modelo o prefab, como soltarlo en la jerarquía
+        void instantiateFiles(const std::vector<std::string>& filePaths) { handleEntityFilesDrop(filePaths); }
         // The single selected GameObject if it can take children, or NULL_ENTITY
         Entity getSelectedParentForCreate() const;
         // Inline rename (F2) of the single selected GameObject; false if there is nothing to rename

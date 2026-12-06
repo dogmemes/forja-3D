@@ -58,3 +58,10 @@ Por dentro: los bloques (JSON) se pasan a C# y el C# a Lua con ForjaLang, así q
 El editor viene en español: menús, botones, casillas, títulos de ventanas y pestañas. Se cambia en **Forja > Editor en español** (se recuerda en `forja.ini`, en la carpeta de ajustes del editor). Los nombres de componentes y de la API (Transform, Rigidbody, Position...) quedan en inglés a propósito: son los mismos que escribes en el código y en los tutoriales de Unity.
 
 Las traducciones están en `tools/forja/idioma_es.txt` (una línea por texto, `Inglés=Español`). Después de editarlo: `python3 tools/forja/gen_idioma.py`. La traducción solo cambia el texto que se ve (ImGui calcula los IDs con el texto original), así que los diseños de ventanas guardados no se pierden.
+
+## Recursos, Tablero y lenguajes (como Forja 2D)
+
+- **Recursos** (abajo, junto a Proyecto): pestañas Formas, Luces, Efectos, 2D, Interfaz, Otros, Modelos y Bloques. Tocas una tarjeta y aparece en la escena. *Modelos* muestra los .glb/.gltf/.fbx/.obj y prefabs del proyecto; *Bloques* tus scripts de bloques (y "Nuevos").
+- **Tablero** (arriba, junto a la escena): las escenas del proyecto como tarjetas; toca una para abrirla, o crea una Escena 3D, 2D o Interfaz.
+- Se muestran u ocultan en el menú **Forja > Recursos / Tablero de escenas**.
+- **Lenguajes**: lo normal es programar con **bloques**. C#, Python, Java, C++ de Forja y los scripts de Lua, C++ nativo y HTML están escondidos; se activan en **Forja > Mostrar otros lenguajes**.

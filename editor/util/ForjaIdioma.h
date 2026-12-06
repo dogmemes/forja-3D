@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <string>
+
 namespace jasperengine::editor {
 
     class ForjaIdioma {
@@ -16,6 +18,9 @@ namespace jasperengine::editor {
         static void setSpanish(bool on);
         // el texto en español de un texto del editor (o el mismo si no hay traducción)
         static const char* translate(const char* label);
+        // ajustes de Forja guardados en forja.ini ("clave=valor")
+        static std::string pref(const std::string& key, const std::string& fallback = std::string());
+        static void setPref(const std::string& key, const std::string& value);
     };
 
 }

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 
 namespace jasperengine::editor {
 
@@ -20,6 +21,10 @@ namespace jasperengine::editor {
         static void start(Project* project, Kind kind, const std::filesystem::path& directory);
         // la ventanita del nombre (App la dibuja cada cuadro)
         static void draw(Project* project);
+        // C#, Python, Java y C++ de Forja y los scripts de Lua/C++ nativo/HTML: escondidos salvo que se activen
+        // (Forja > Mostrar otros lenguajes); lo normal es programar con bloques
+        static bool otherLanguages();
+        static void setOtherLanguages(bool on);
         // vuelve a convertir todos los scripts de Forja del proyecto; devuelve cuántos
         static int convertAll(Project& project);
     };

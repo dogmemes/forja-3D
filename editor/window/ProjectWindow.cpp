@@ -1515,7 +1515,8 @@ void editor::ProjectWindow::renderCreateItems(const fs::path& directory) {
             ImGui::Separator();
             ForjaCreate::menuItems(project, directory, luaScriptRefusal(directory));
             ImGui::Separator();
-            if (!ImGui::BeginMenu(ICON_FA_FILE_CODE " Otros scripts (Lua, C++ nativo, HTML)")) pass = 1;   // salta el submenú
+            // los otros lenguajes solo si están activados (Forja > Mostrar otros lenguajes)
+            if (!ForjaCreate::otherLanguages() || !ImGui::BeginMenu(ICON_FA_FILE_CODE " Otros scripts (Lua, C++ nativo, HTML)")) pass = 1;   // salta el submenú
         } else if (pass == 1) {
             ImGui::EndMenu();
         }

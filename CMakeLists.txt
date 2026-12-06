@@ -1233,6 +1233,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/ForjaBlocksEditor.cpp
     ${EDITOR_DIR}/window/ForjaBlocksWindow.cpp
     ${EDITOR_DIR}/window/ForjaCreate.cpp
+    ${EDITOR_DIR}/window/ForjaPanels.cpp
     ${EDITOR_DIR}/util/ExternalCodeEditor.cpp
     ${EDITOR_DIR}/util/LuaApiData.cpp
     ${EDITOR_DIR}/util/NumericExpression.cpp

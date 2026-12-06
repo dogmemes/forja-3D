@@ -10,6 +10,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -66,21 +67,43 @@ const char* ForjaIdioma::translate(const char* label) {
     return it->second.c_str();
 }
 
+namespace {
+    std::map<std::string, std::string>& prefs() {
+        static std::map<std::string, std::string> values;
+        return values;
+    }
+    void savePrefs() {
+        std::error_code ec;
+        std::filesystem::create_directories(prefsFile().parent_path(), ec);
+        std::ofstream out(prefsFile(), std::ios::trunc);
+        for (const auto& [key, value] : prefs()) out << key << "=" << value << "\n";
+    }
+}
+
+std::string ForjaIdioma::pref(const std::string& key, const std::string& fallback) {
+    const auto it = prefs().find(key);
+    return it == prefs().end() ? fallback : it->second;
+}
+
+void ForjaIdioma::setPref(const std::string& key, const std::string& value) {
+    prefs()[key] = value;
+    savePrefs();
+}
+
 bool ForjaIdioma::spanish() { return enabled; }
 
 void ForjaIdioma::setSpanish(bool on) {
     enabled = on;
-    std::error_code ec;
-    std::filesystem::create_directories(prefsFile().parent_path(), ec);
-    std::ofstream out(prefsFile(), std::ios::trunc);
-    if (out) out << "idioma=" << (on ? "es" : "en") << "\n";
+    setPref("idioma", on ? "es" : "en");
 }
 
 void ForjaIdioma::init() {
     std::ifstream in(prefsFile());
     std::string line;
     while (std::getline(in, line)) {
-        if (line.rfind("idioma=", 0) == 0) enabled = line.substr(7, 2) != "en";
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos) prefs()[line.substr(0, eq)] = line.substr(eq + 1);
     }
+    enabled = pref("idioma", "es") != "en";
     ImGui::SetDisplayLabelHook(&hook);
 }

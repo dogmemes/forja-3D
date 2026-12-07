@@ -1,0 +1,266 @@
+// Forja 3D — ver project.h
+#include "project.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <random>
+#include "plat.h"
+
+#ifdef _WIN32
+static const char SEP = '\\';
+#else
+static const char SEP = '/';
+#endif
+
+const char* kindName(Kind k) {
+    switch (k) {
+        case Kind::Tile: return "Tile"; case Kind::Deco: return "Deco"; case Kind::Actor: return "Actor";
+        case Kind::Prop: return "Prop"; case Kind::Item: return "Item"; case Kind::Weapon: return "Weapon";
+    }
+    return "Tile";
+}
+const char* kindKey(Kind k) {
+    switch (k) {
+        case Kind::Tile: return "tile"; case Kind::Deco: return "deco"; case Kind::Actor: return "actor";
+        case Kind::Prop: return "prop"; case Kind::Item: return "item"; case Kind::Weapon: return "weapon";
+    }
+    return "tile";
+}
+Kind kindFromKey(const std::string& k) {
+    if (k == "deco") return Kind::Deco;
+    if (k == "actor") return Kind::Actor;
+    if (k == "prop") return Kind::Prop;
+    if (k == "item") return Kind::Item;
+    if (k == "weapon") return Kind::Weapon;
+    return Kind::Tile;
+}
+
+std::string newId() {
+    static std::mt19937_64 rng((unsigned long long)std::chrono::steady_clock::now().time_since_epoch().count());
+    char b[17];
+    std::snprintf(b, sizeof b, "%016llx", (unsigned long long)rng());
+    return std::string(b, 10);
+}
+
+const Asset* Project::asset(const std::string& id) const {
+    for (const Asset& a : assets) if (a.id == id) return &a;
+    return nullptr;
+}
+Scene* Project::scene(const std::string& id) {
+    for (Scene& s : scenes) if (s.id == id) return &s;
+    return scenes.empty() ? nullptr : &scenes[0];
+}
+
+Json Project::toJson() const {
+    Json j = Json::object();
+    j["formato"] = "forja3d";
+    j["version"] = 1;
+    j["id"] = id; j["name"] = name; j["template"] = templateId; j["start"] = startScene;
+    j["updated"] = (double)updated;
+    Json as = Json::array();
+    for (const Asset& a : assets) {
+        Json o = Json::object();
+        o["id"] = a.id; o["name"] = a.name; o["kind"] = kindKey(a.kind); o["art"] = a.art;
+        if (!a.team.empty()) o["team"] = a.team;
+        o["size"] = a.size;
+        as.push(o);
+    }
+    j["assets"] = as;
+    Json ss = Json::array();
+    for (const Scene& s : scenes) {
+        Json o = Json::object();
+        o["id"] = s.id; o["name"] = s.name; o["mode"] = s.mode; o["sky"] = (double)s.sky;
+        // bloques: lista compacta [x, y, z, índice del tile]
+        std::vector<std::string> ids;
+        Json bl = Json::array();
+        for (const auto& [c, t] : s.blocks) {
+            auto it = std::find(ids.begin(), ids.end(), t);
+            int k = (int)(it - ids.begin());
+            if (it == ids.end()) ids.push_back(t);
+            bl.push(c.x); bl.push(c.y); bl.push(c.z); bl.push(k);
+        }
+        Json pal = Json::array();
+        for (auto& t : ids) pal.push(t);
+        o["palette"] = pal;
+        o["blocks"] = bl;
+        Json obs = Json::array();
+        for (const Object& ob : s.objects) {
+            Json q = Json::object();
+            q["id"] = ob.id; q["asset"] = ob.asset; q["x"] = ob.pos.x; q["y"] = ob.pos.y; q["z"] = ob.pos.z; q["rot"] = ob.rotY;
+            obs.push(q);
+        }
+        o["objects"] = obs;
+        ss.push(o);
+    }
+    j["scenes"] = ss;
+    return j;
+}
+
+Project Project::fromJson(const Json& j) {
+    Project p;
+    p.id = j["id"].str(newId()); p.name = j["name"].str("Mi juego"); p.templateId = j["template"].str();
+    p.startScene = j["start"].str(); p.updated = (long long)j["updated"].num();
+    for (size_t i = 0; i < j["assets"].size(); i++) {
+        const Json& o = j["assets"][i];
+        Asset a;
+        a.id = o["id"].str(); a.name = o["name"].str(); a.kind = kindFromKey(o["kind"].str()); a.art = o["art"].str();
+        a.team = o["team"].str(); a.size = (float)o["size"].num(1);
+        p.assets.push_back(a);
+    }
+    for (size_t i = 0; i < j["scenes"].size(); i++) {
+        const Json& o = j["scenes"][i];
+        Scene s;
+        s.id = o["id"].str(newId()); s.name = o["name"].str("Escena"); s.mode = o["mode"].str("plataformas");
+        s.sky = (unsigned)o["sky"].num(0x66CBEE);
+        const Json& pal = o["palette"];
+        const Json& bl = o["blocks"];
+        for (size_t k = 0; k + 3 < bl.size(); k += 4) {
+            const int t = bl[k + 3].integer();
+            if (t >= 0 && (size_t)t < pal.size()) s.blocks[{bl[k].integer(), bl[k + 1].integer(), bl[k + 2].integer()}] = pal[t].str();
+        }
+        for (size_t k = 0; k < o["objects"].size(); k++) {
+            const Json& q = o["objects"][k];
+            Object ob;
+            ob.id = q["id"].str(newId()); ob.asset = q["asset"].str();
+            ob.pos = V3((float)q["x"].num(), (float)q["y"].num(), (float)q["z"].num()); ob.rotY = (float)q["rot"].num();
+            s.objects.push_back(ob);
+        }
+        p.scenes.push_back(s);
+    }
+    if (p.startScene.empty() && !p.scenes.empty()) p.startScene = p.scenes[0].id;
+    return p;
+}
+
+// ---------------- plantillas ----------------
+static void defaultAssets(Project& p) {
+    auto add = [&](const char* id, const char* name, Kind k, const char* art, const char* team = "", float size = 1) {
+        Asset a; a.id = id; a.name = name; a.kind = k; a.art = art; a.team = team; a.size = size;
+        p.assets.push_back(a);
+    };
+    add("pasto", "Pasto", Kind::Tile, "pasto");
+    add("tierra", "Tierra", Kind::Tile, "tierra");
+    add("ladrillo", "Ladrillo", Kind::Tile, "ladrillo");
+    add("arbusto", "Arbusto", Kind::Deco, "arbusto");
+    add("nube", "Nube", Kind::Deco, "nube", "", 1.5f);
+    add("heroe", "Héroe", Kind::Actor, "heroe", "jugador");
+    add("slime", "Slime", Kind::Actor, "slime", "enemigo");
+    add("murcielago", "Murciélago", Kind::Actor, "murcielago", "enemigo");
+    add("aldeano", "Aldeano", Kind::Actor, "aldeano", "npc");
+    add("moneda", "Moneda", Kind::Item, "moneda");
+    add("corazon", "Corazón", Kind::Item, "corazon");
+    add("bandera", "Bandera", Kind::Prop, "bandera");
+    add("bola_fuego", "Bola de fuego", Kind::Weapon, "bola_fuego");
+}
+
+static void obj(Scene& s, const char* asset, float x, float y, float z) {
+    Object o; o.id = newId(); o.asset = asset; o.pos = V3(x + 0.5f, y, z + 0.5f);
+    s.objects.push_back(o);
+}
+
+Project makeTemplate(const std::string& templateId, const std::string& version, const std::string& name) {
+    Project p;
+    p.id = newId(); p.name = name; p.templateId = templateId + "/" + version;
+    defaultAssets(p);
+    Scene s;
+    s.id = newId();
+    const bool sample = version == "ejemplo";
+    if (templateId == "primera") {
+        s.name = sample ? "Pueblo" : "Escena 1"; s.mode = "primera"; s.sky = 0x8FD3F4;
+        for (int x = -12; x < 12; x++) for (int z = -12; z < 12; z++) s.blocks[{x, 0, z}] = "pasto";
+        if (sample) {
+            for (int x = -4; x <= 4; x++) for (int y = 1; y <= 3; y++) { if (x != 0 || y > 2) { s.blocks[{x, y, -6}] = "ladrillo"; } }
+            for (int z = -6; z <= -2; z++) for (int y = 1; y <= 3; y++) { s.blocks[{-4, y, z}] = "ladrillo"; s.blocks[{4, y, z}] = "ladrillo"; }
+            obj(s, "heroe", 0, 1, 4); obj(s, "aldeano", 2, 1, -4); obj(s, "slime", -7, 1, 6); obj(s, "slime", 8, 1, -9);
+            for (int i = 0; i < 5; i++) obj(s, "moneda", -6.f + i * 3, 1, 8);
+            obj(s, "arbusto", -9, 1, -2); obj(s, "arbusto", 9, 1, 3); obj(s, "arbusto", 6, 1, 9);
+        } else obj(s, "heroe", 0, 1, 0);
+    } else if (templateId == "rpg") {
+        s.name = sample ? "Aldea" : "Escena 1"; s.mode = "rpg"; s.sky = 0x6CC24A;
+        for (int x = -10; x < 10; x++) for (int z = -8; z < 8; z++) s.blocks[{x, 0, z}] = "pasto";
+        if (sample) {
+            for (int x = -10; x < 10; x++) { s.blocks[{x, 1, -8}] = "ladrillo"; s.blocks[{x, 1, 7}] = "ladrillo"; }
+            for (int z = -8; z < 8; z++) { s.blocks[{-10, 1, z}] = "ladrillo"; s.blocks[{9, 1, z}] = "ladrillo"; }
+            for (int x = 2; x < 7; x++) s.blocks[{x, 1, 1}] = "tierra";
+            obj(s, "heroe", -2, 1, 0); obj(s, "aldeano", -5, 1, -4); obj(s, "slime", 5, 1, -5); obj(s, "murcielago", 6, 2, 4);
+            for (int i = 0; i < 4; i++) obj(s, "moneda", 2.f + i, 2, 1);
+            obj(s, "corazon", -7, 1, 5); obj(s, "bandera", 7, 1, 5);
+        } else obj(s, "heroe", 0, 1, 0);
+    } else {   // plataformas
+        s.name = sample ? "Nivel 1" : "Escena 1"; s.mode = "plataformas"; s.sky = 0x66CBEE;
+        const int L = sample ? 40 : 16;
+        for (int x = 0; x < L; x++)
+            for (int z = -2; z <= 2; z++) {
+                if (sample && (x == 14 || x == 15 || x == 27)) continue;   // huecos para saltar
+                s.blocks[{x, 0, z}] = "pasto";
+                s.blocks[{x, -1, z}] = "tierra";
+            }
+        if (sample) {
+            for (int x = 8; x <= 11; x++) s.blocks[{x, 3, 0}] = "ladrillo";
+            for (int x = 19; x <= 22; x++) s.blocks[{x, 4, 0}] = "ladrillo";
+            for (int y = 1; y <= 2; y++) s.blocks[{31, y, 0}] = "ladrillo";
+            obj(s, "heroe", 1, 1, 0); obj(s, "slime", 12, 1, 0); obj(s, "slime", 24, 1, 1); obj(s, "murcielago", 20, 6, 0);
+            for (int i = 0; i < 4; i++) obj(s, "moneda", 8.f + i, 4, 0);
+            for (int i = 0; i < 4; i++) obj(s, "moneda", 19.f + i, 5, 0);
+            obj(s, "corazon", 31, 3, 0); obj(s, "bandera", 37, 1, 0);
+            obj(s, "arbusto", 4, 1, 2); obj(s, "arbusto", 17, 1, -2); obj(s, "arbusto", 33, 1, 2);
+            obj(s, "nube", 6, 8, -4); obj(s, "nube", 18, 9, -5); obj(s, "nube", 30, 8, -4);
+        } else obj(s, "heroe", 1, 1, 0);
+    }
+    p.scenes.push_back(s);
+    p.startScene = s.id;
+    return p;
+}
+
+// ---------------- archivos ----------------
+std::string projectFile(const std::string& dir) { return dir + SEP + "proyecto.forja3d"; }
+
+static std::string safeName(const std::string& name) {
+    std::string out;
+    for (char c : name) { if (std::string("<>:\"/\\|?*").find(c) == std::string::npos && (unsigned char)c >= 32) out += c; }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    return out.empty() ? "Mi juego" : out.substr(0, 60);
+}
+
+bool saveProject(Project& p) {
+    if (p.dir.empty()) {
+        const std::string base = plat::documentsDir();
+        std::string d = base + SEP + safeName(p.name);
+        for (int n = 2; plat::exists(d); n++) d = base + SEP + safeName(p.name) + " (" + std::to_string(n) + ")";
+        p.dir = d;
+    }
+    plat::makeDirs(p.dir);
+    p.updated = (long long)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return plat::writeFile(projectFile(p.dir), p.toJson().dump(1));
+}
+
+bool loadProject(const std::string& dir, Project& out) {
+    std::string text;
+    if (!plat::readFile(projectFile(dir), text)) return false;
+    bool ok = false;
+    Json j = Json::parse(text, &ok);
+    if (!ok || j["formato"].str() != "forja3d") return false;
+    out = Project::fromJson(j);
+    out.dir = dir;
+    return true;
+}
+
+std::vector<ProjectInfo> listProjects() {
+    std::vector<ProjectInfo> out;
+    const std::string base = plat::documentsDir();
+    for (const std::string& d : plat::listDirs(base)) {
+        const std::string dir = base + SEP + d;
+        std::string text;
+        if (!plat::readFile(projectFile(dir), text)) continue;
+        bool ok = false;
+        Json j = Json::parse(text, &ok);
+        if (!ok) continue;
+        ProjectInfo info;
+        info.name = j["name"].str(d); info.dir = dir; info.updated = (long long)j["updated"].num();
+        info.templateId = j["template"].str();
+        info.scenes = (int)j["scenes"].size();
+        for (size_t i = 0; i < j["scenes"].size(); i++) info.blocks += (int)j["scenes"][i]["blocks"].size() / 4;
+        out.push_back(info);
+    }
+    std::sort(out.begin(), out.end(), [](const ProjectInfo& a, const ProjectInfo& b) { return a.updated > b.updated; });
+    return out;
+}

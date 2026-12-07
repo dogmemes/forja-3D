@@ -1,0 +1,11 @@
+Forja 3D - editor de juegos 3D (versión 0.1, etapa 1)
+
+Abre Forja3D.exe. Tus juegos se guardan en Documentos\Forja 3D, cada uno en su carpeta.
+
+En el editor de mapas:
+- Abajo eliges un recurso (Tile, Deco, Actor, Prop, Item, Weapon) y tocas el mundo para ponerlo.
+- Clic derecho y arrastrar: girar la cámara. Rueda: acercar. WASD o flechas: mover. Q/E: bajar/subir.
+- La mano: girar con el clic izquierdo (con Shift, mover). La goma: borrar bloques y objetos.
+- Ctrl+Z deshacer, Ctrl+Y rehacer, Ctrl+S guardar.
+
+Necesita una tarjeta de video con OpenGL 3.3 (casi todas desde 2010).

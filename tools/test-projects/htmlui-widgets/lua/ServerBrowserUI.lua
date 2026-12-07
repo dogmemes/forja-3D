@@ -1,1 +1,0 @@
-../../../../docs/mcp/guide/html-ui-examples/server_browser/ServerBrowserUI.lua

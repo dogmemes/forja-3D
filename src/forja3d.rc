@@ -1,0 +1,23 @@
+1 ICON "gen/forja3d.ico"
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040a04b0"
+    BEGIN
+      VALUE "CompanyName", "alias"
+      VALUE "FileDescription", "Forja 3D"
+      VALUE "FileVersion", "0.1"
+      VALUE "InternalName", "Forja3D"
+      VALUE "OriginalFilename", "Forja3D.exe"
+      VALUE "ProductName", "Forja 3D"
+      VALUE "ProductVersion", "0.1"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x040a, 1200
+  END
+END

@@ -1,3 +1,0 @@
-# closed ##
-## trailing#hash stays
-### #

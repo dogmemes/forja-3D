@@ -8,6 +8,7 @@
 
 namespace game {
 void start(const Project& p, const std::string& sceneId);
+void setStandalone(bool on);   // juego exportado: Esc pausa y "Salir" cierra el programa
 // un cuadro del juego; devuelve false cuando el jugador quiere volver al editor
 bool frame(float W, float H, const ui::Input& in);
 

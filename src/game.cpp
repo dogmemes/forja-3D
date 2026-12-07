@@ -4,7 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include "blocks.h"
+#include "model.h"
+#include "sound.h"
 #include "gfx.h"
 #include "plat.h"
 #include "world.h"
@@ -35,7 +38,16 @@ struct Ent {
     double sayUntil = 0;
     std::vector<Thread> th;
     std::vector<int> touching;
+    std::string forceAnim;     // "Animar ..."
+    bool swim = false;
 };
+
+// chispas, polvo, confeti
+struct Part { V3 p, v; float life, max, size; Col c; };
+std::vector<Part> parts;
+std::vector<world::Particle> drawnParts;
+std::set<std::string> waterIds;
+bool standalone = false, paused = false;
 
 Project P;
 Scene S;                       // la escena que se juega (copia: el editor no se toca)
@@ -103,7 +115,33 @@ V3 dirVec(const std::string& d) {
     return V3(0, 0, 0);
 }
 
-bool solid(int x, int y, int z) { return S.blocks.count({x, y, z}) > 0; }
+bool solid(int x, int y, int z) {
+    auto it = S.blocks.find({x, y, z});
+    return it != S.blocks.end() && !waterIds.count(it->second);
+}
+bool water(float x, float y, float z) {
+    auto it = S.blocks.find({(int)std::floor(x), (int)std::floor(y), (int)std::floor(z)});
+    return it != S.blocks.end() && waterIds.count(it->second);
+}
+
+Col colorNamed(const std::string& n) {
+    if (n == "rojo") return hex(0xFF4D5E);
+    if (n == "azul") return hex(0x3DA5FF);
+    if (n == "verde") return hex(0x5BE37D);
+    if (n == "blanco") return hex(0xFFFFFF);
+    if (n == "morado") return hex(0xB07CFF);
+    if (n == "naranja") return hex(0xFF9A3C);
+    return hex(0xFFD43B);
+}
+void burst(V3 at, Col c, int n, float speed, float size = 0.14f) {
+    static unsigned r = 777;
+    auto rnd = [&]() { r = r * 1103515245u + 12345u; return ((r >> 9) & 0xffff) / 65535.f; };
+    for (int i = 0; i < n && parts.size() < 1500; i++) {
+        const V3 d = norm(V3(rnd() * 2 - 1, rnd() * 1.4f - 0.2f, rnd() * 2 - 1));
+        const float life = 0.45f + rnd() * 0.5f;
+        parts.push_back({at, d * (speed * (0.5f + rnd())), life, life, size * (0.7f + rnd() * 0.6f), c.mix(Col(1, 1, 1), rnd() * 0.3f)});
+    }
+}
 float halfW(const Ent& e) { return 0.3f * e.size; }
 float height(const Ent& e) { return 0.9f * e.size; }
 
@@ -157,6 +195,9 @@ void loadScene(const std::string& id) {
     if (!sp) return;
     S = *sp;
     S.objects.clear();
+    parts.clear();
+    waterIds.clear();
+    for (const Asset& a : P.assets) if (a.kind == Kind::Tile && a.art == "agua") waterIds.insert(a.id);
     world::markDirty(&S);
     E.clear(); spawnQueue.clear();
     playerIdx = -1;
@@ -245,6 +286,10 @@ bool exec(int i, Thread& th, const Block& b) {
     else if (op == "win") state = State::Won;
     else if (op == "lose") state = State::Lost;
     else if (op == "scene") pendingScene = arg(0);
+    else if (op == "anim") e.forceAnim = arg(0);
+    else if (op == "particles") burst(e.pos + V3(0, e.size * 0.5f, 0), colorNamed(arg(0)), 24, 4.f);
+    else if (op == "sound") sound::play(arg(0));
+    else if (op == "daytime") S.light = arg(0) == "noche" || arg(0) == "tarde" ? arg(0) : "dia";
     return false;
 }
 
@@ -296,6 +341,8 @@ void hurtPlayer(int from) {
     if (T < p.hurtUntil) return;
     p.hurtUntil = T + 1.5;
     p.knockUntil = T + 0.25;
+    sound::play("golpe");
+    burst(p.pos + V3(0, p.size * 0.5f, 0), hex(0xFF4D5E), 16, 4.f);
     p.vel.y = 8;
     if (from >= 0) {
         V3 d = p.pos - E[from].pos; d.y = 0;
@@ -349,10 +396,16 @@ void update(float dt, const ui::Input& in) {
             p.vel.x = mv.x * SPEED + p.walk.x;
             p.vel.z = mv.z * SPEED + p.walk.z;
         }
-        if ((keyHit[plat::KEY_SPACE]) && p.ground) p.vel.y = JUMP;
+        p.swim = water(p.pos.x, p.pos.y + height(p) * 0.4f, p.pos.z);
+        if ((keyHit[plat::KEY_SPACE]) && p.ground) {
+            p.vel.y = JUMP;
+            sound::play("salto");
+            burst(p.pos, hex(0xE8E2D0), 8, 1.5f, 0.1f);
+        }
+        if (p.swim && keyNow(plat::KEY_SPACE)) p.vel.y = 4.5f;   // nadar hacia arriba
         // disparar con X (o clic en primera persona) la primera arma del juego
         if (keyHit['X'] || (S.mode == "primera" && in.pressed[0] && in.my > 70))
-            for (const Asset& a : P.assets) if (a.kind == Kind::Weapon) { spawnFrom(playerIdx, a.id, true); break; }
+            for (const Asset& a : P.assets) if (a.kind == Kind::Weapon) { spawnFrom(playerIdx, a.id, true); sound::play("disparo"); break; }
     }
 
     // bloques: eventos
@@ -377,7 +430,7 @@ void update(float dt, const ui::Input& in) {
         if (!e.alive) continue;
         if (e.projectile) {
             e.pos += e.vel * dt;
-            if (T > e.dieAt || boxHits(e.pos, halfW(e) * 0.5f, height(e) * 0.5f)) kill(i);
+            if (T > e.dieAt || boxHits(e.pos, halfW(e) * 0.5f, height(e) * 0.5f)) { burst(e.pos, hex(0xFF9A3C), 10, 3.f); kill(i); }
             continue;
         }
         if (!e.player) {
@@ -402,7 +455,12 @@ void update(float dt, const ui::Input& in) {
             } else if (!e.still) { e.vel.x = 0; e.vel.z = 0; }
         }
         if (e.still && !e.scriptMove) continue;
-        if (!e.fly && !e.still) e.vel.y = std::max(e.vel.y - GRAV * dt, -30.f);
+        if (!e.fly && !e.still) {
+            if (water(e.pos.x, e.pos.y + height(e) * 0.4f, e.pos.z)) {
+                e.vel.y = std::clamp(e.vel.y - GRAV * 0.25f * dt, -3.f, 5.f);   // en el agua se hunde despacio
+                e.vel.x *= 0.7f; e.vel.z *= 0.7f;
+            } else e.vel.y = std::max(e.vel.y - GRAV * dt, -30.f);
+        }
         const bool side = moveEnt(e, e.vel * dt);
         if (side && e.enemy && !e.scriptMove) e.patrol = -e.patrol;
         if (e.pos.y < -20) {
@@ -440,11 +498,15 @@ void update(float dt, const ui::Input& in) {
                 // en plataformas se pisa al enemigo cayendo encima
                 if (S.mode == "plataformas" && p.vel.y < 0 && p.pos.y > o.pos.y + height(o) * 0.45f) {
                     kill(j); p.vel.y = 9;
+                    sound::play("pisar");
+                    burst(o.pos + V3(0, 0.3f, 0), hex(0xFFFFFF), 18, 3.5f);
                     if (vars.count("puntos")) vars["puntos"] += 10;
                 } else hurtPlayer(j);
             } else if (k == Kind::Item) {
                 if (o.art == "moneda" && vars.count("monedas")) vars["monedas"] += 1;
                 if (o.art == "corazon" && vars.count("vidas")) vars["vidas"] += 1;
+                sound::play(o.art == "corazon" ? "vida" : "moneda");
+                burst(o.pos + V3(0, o.size * 0.5f, 0), o.art == "corazon" ? hex(0xFF4D5E) : hex(0xFFD43B), 14, 3.f);
                 kill(j);
             } else if (k == Kind::Prop && o.art == "bandera") {
                 state = State::Won;
@@ -460,6 +522,8 @@ void update(float dt, const ui::Input& in) {
         if (!E[i].alive || !E[i].projectile || !E[i].fromPlayer) continue;
         for (int j = 0; j < (int)E.size(); j++)
             if (E[j].alive && E[j].enemy && overlap(E[i], E[j])) {
+                burst(E[j].pos + V3(0, 0.4f, 0), hex(0xFF9A3C), 26, 5.f);
+                sound::play("explosion");
                 kill(j); kill(i);
                 if (vars.count("puntos")) vars["puntos"] += 10;
                 break;
@@ -537,8 +601,11 @@ void game::drawHudItem(const HudItem& h, const std::string& text, float ox, floa
 }
 
 // ---------- empezar y cada cuadro ----------
+void game::setStandalone(bool on) { standalone = on; }
+
 void game::start(const Project& p, const std::string& sceneId) {
     P = p;
+    paused = false;
     vars.clear();
     for (const Var& v : P.vars) vars[v.name] = v.value;
     firstScene = sceneId;
@@ -554,7 +621,10 @@ bool game::frame(float W, float H, const ui::Input& in) {
     const double now = plat::now();
     const float dt = (float)std::clamp(now - lastNow, 0.0, 0.05);
     lastNow = now;
-    if (in.keyPressed == plat::KEY_ESCAPE) return false;
+    if (in.keyPressed == plat::KEY_ESCAPE) {
+        if (!standalone) return false;
+        if (state == State::Playing) paused = !paused;
+    }
 
     // mirar con el mouse en primera persona (arrastrando) y con las flechas no hace falta: A/D caminan de lado
     if (S.mode == "primera") {
@@ -571,7 +641,18 @@ bool game::frame(float W, float H, const ui::Input& in) {
         if (plat::keyDown('E')) fpsYaw -= 2.2f * dt;
     }
 
-    if (state == State::Playing) update(dt, in);
+    const State before = state;
+    if (state == State::Playing && !paused) update(dt, in);
+    if (state != before) {
+        sound::play(state == State::Won ? "ganar" : "perder");
+        if (state == State::Won && playerIdx >= 0)
+            for (const char* c : {"amarillo", "rojo", "azul", "verde", "morado"}) burst(E[playerIdx].pos + V3(0, 1.5f, 0), colorNamed(c), 14, 6.f, 0.18f);
+    }
+    // las partículas siguen aunque el juego termine
+    if (!paused) {
+        for (Part& q : parts) { q.life -= dt; q.v.y -= 9.f * dt; q.p += q.v * dt; }
+        parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Part& q) { return q.life <= 0; }), parts.end());
+    }
     if (!pendingScene.empty()) {
         for (const Scene& s : P.scenes) if (s.name == pendingScene) { loadScene(s.id); break; }
         pendingScene.clear();
@@ -587,9 +668,31 @@ bool game::frame(float W, float H, const ui::Input& in) {
         if (e.player && T < e.hurtUntil && std::fmod(T, 0.2) < 0.1) continue;   // parpadea al recibir daño
         Object o;
         o.asset = e.asset; o.pos = e.pos; o.art = e.art; o.size = e.size;
+        if (e.a && !e.a->model.empty()) {
+            // tu modelo: mira hacia donde camina y elige su animación (caminar, saltar, quieto)
+            o.rotY = std::atan2(e.face.x, e.face.z);
+            const model::Model& m = model::get(P.modelPath(*e.a));
+            int an = -1;
+            if (!e.forceAnim.empty()) an = model::findAnim(m, e.forceAnim);
+            else {
+                const bool moving = std::fabs(e.vel.x) + std::fabs(e.vel.z) > 0.3f;
+                const bool air = !e.ground && !e.fly && !e.still && std::fabs(e.vel.y) > 1.f;
+                if (e.swim) an = model::findAnim(m, "nadar");
+                if (an < 0 && e.swim) an = model::findAnim(m, "swim");
+                if (an < 0 && air) { an = model::findAnim(m, "saltar"); if (an < 0) an = model::findAnim(m, "jump"); }
+                if (an < 0 && moving) for (const char* n : {"caminar", "walk", "correr", "run"}) if ((an = model::findAnim(m, n)) >= 0) break;
+                if (an < 0) for (const char* n : {"quieto", "idle"}) if ((an = model::findAnim(m, n)) >= 0) break;
+                if (an < 0 && !m.anims.empty() && moving) an = 0;
+            }
+            o.anim = an; o.animTime = (float)T + i * 0.37f;
+        }
         S.objects.push_back(o);
     }
+    drawnParts.clear();
+    for (const Part& q : parts) drawnParts.push_back({q.p, q.size * std::min(1.f, q.life / q.max * 1.5f), q.c.r, q.c.g, q.c.b, std::min(1.f, q.life / q.max * 2.f)});
+    world::setParticles(&drawnParts);
     world::draw(P, S, cam, 0, 0, (int)W, (int)H, gfx::viewH(), nullptr, "", false, -1);
+    world::setParticles(nullptr);
 
     // globos de "Decir"
     const M4 vp = cam.proj(W / H) * cam.view();
@@ -622,9 +725,12 @@ bool game::frame(float W, float H, const ui::Input& in) {
 
     // barra de arriba: salir y ayuda
     bool keep = true;
-    if (ui::button(W - 128, 12, 116, 46, "Salir", red(), black(), "i_back", gfx::S16, true)) keep = false;
-    const char* help = S.mode == "primera" ? "WASD: caminar · Clic derecho arrastrando: mirar · Espacio: saltar · Clic: disparar · Esc: salir"
-                     : "Flechas o WASD: caminar · Espacio: saltar · X: disparar · Esc: salir";
+    if (standalone) {
+        if (ui::button(W - 128, 12, 116, 46, "Pausa", mint(), black(), "", gfx::S16, true) && state == State::Playing) paused = true;
+    } else if (ui::button(W - 128, 12, 116, 46, "Salir", red(), black(), "i_back", gfx::S16, true)) keep = false;
+    const char* help = S.mode == "primera" ? (standalone ? "WASD: caminar · Clic derecho arrastrando: mirar · Espacio: saltar · Clic: disparar · Esc: pausa"
+                                                         : "WASD: caminar · Clic derecho arrastrando: mirar · Espacio: saltar · Clic: disparar · Esc: salir")
+                     : (standalone ? "Flechas o WASD: caminar · Espacio: saltar · X: disparar · Esc: pausa" : "Flechas o WASD: caminar · Espacio: saltar · X: disparar · Esc: salir");
     const float hw = gfx::textWidth(help, gfx::S14) + 30;
     gfx::rect((W - hw) * 0.5f, H - 46, hw, 34, Col(0, 0, 0, 0.45f), 17);
     gfx::text((W - hw) * 0.5f + 15, H - 46 + (34 - gfx::lineHeight(gfx::S14)) * 0.5f, help, Col(1, 1, 1, 0.9f), gfx::S14);
@@ -643,7 +749,15 @@ bool game::frame(float W, float H, const ui::Input& in) {
             for (const Var& v : P.vars) vars[v.name] = v.value;
             loadScene(firstScene);
         }
-        if (ui::button(cx + cw - 214, cy + ch - 74, 190, 50, "Volver al editor", blue(), Col(1, 1, 1), "", gfx::S16, true)) keep = false;
+        if (ui::button(cx + cw - 214, cy + ch - 74, 190, 50, standalone ? "Salir del juego" : "Volver al editor", blue(), Col(1, 1, 1), "", gfx::S16, true)) keep = false;
+    } else if (paused) {
+        gfx::rect(0, 0, W, H, Col(0, 0, 0, 0.5f));
+        const float cw = 380, ch = 250, cx = (W - cw) * 0.5f, cy = (H - ch) * 0.5f;
+        gfx::shadowRect(cx, cy, cw, ch, 22, 6);
+        gfx::rect(cx, cy, cw, ch, sheet(), 22, 3, black());
+        gfx::textCentered(cx + cw * 0.5f, cy + 46, P.name, txt(), gfx::S32, true);
+        if (ui::button(cx + 30, cy + 90, cw - 60, 50, "Seguir jugando", mint(), black(), "i_play", gfx::S16, true)) paused = false;
+        if (ui::button(cx + 30, cy + 160, cw - 60, 50, "Salir del juego", red(), black(), "i_close", gfx::S16, true)) keep = false;
     }
     return keep;
 }

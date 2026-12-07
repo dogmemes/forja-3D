@@ -13,6 +13,9 @@
 #include "blocks.h"
 #include "game.h"
 #include "scripteditor.h"
+#include "files.h"
+#include "model.h"
+#include "packager.h"
 
 using namespace theme;
 
@@ -69,7 +72,7 @@ std::vector<Snapshot> undoStack, redoStack;
 
 // ---------- utilidades ----------
 std::string fmtDate(long long t) {
-    if (!t) return "—";
+    if (!t) return "-";
     std::time_t tt = (std::time_t)t;
     std::tm* tm = std::localtime(&tt);
     char b[64];
@@ -259,10 +262,10 @@ void drawHub(float W, float H) {
         if (on) gfx::rect(14, ny + 8, 4, 28, blue(), 2);
         gfx::icon(nav[i].icon, 28, ny + 10, 24);
         gfx::text(62, ny + 12, nav[i].label, on || over ? txt() : dim(), gfx::S16);
-        if (ui::clicked(12, ny, SW - 27, 44) && i > 0) ui::toast(i == 1 ? "La apariencia llega pronto (como en Forja 2D)" : "Forja 3D — hecho por alias");
+        if (ui::clicked(12, ny, SW - 27, 44) && i > 0) ui::toast(i == 1 ? "La apariencia llega pronto (como en Forja 2D)" : "Forja 3D · hecho por alias");
         ny += 50;
     }
-    gfx::text(20, H - 34, "Forja 3D · v0.1 (etapa 1)", dim(), gfx::S14);
+    gfx::text(20, H - 34, "Forja 3D · v1.0", dim(), gfx::S14);
 
     // contenido
     const float X = SW + 28, CW = W - X - 28;
@@ -495,6 +498,14 @@ void drawBoard(float W, float H) {
     // botones del costado y de abajo, como en Forja 2D
     if (ui::sideButton(W - 74, H * 0.4f - 64, 60, 60, "i_gear", "Ajustes")) ui::toast("Ajustes del juego: pronto");
     if (ui::sideButton(W - 74, H * 0.4f + 4, 60, 60, "i_play", "Probar")) { startPlay(cur.startScene); return; }
+    if (ui::sideButton(W - 74, H * 0.4f + 72, 60, 60, "i_box", "Exportar")) {
+        ask("¿Exportar \"" + cur.name + "\"?", "Se crea un .exe que se juega solo, sin Forja 3D.", "Exportar", [] {
+            save();
+            std::string out, err;
+            if (packager::exportGame(cur, out, err)) { ui::toast("Listo: " + files::baseName(out)); plat::openFolder(files::dirOf(out)); }
+            else ui::toast(err);
+        });
+    }
     if (ui::button(12, H - 58, 170, 46, "Eliminar juego", red(), black(), "i_close")) {
         ask("¿Eliminar \"" + cur.name + "\"?", "La carpeta va a la papelera (se puede recuperar).", "Eliminar", [] {
             if (plat::moveToTrash(cur.dir)) { ui::toast("\"" + cur.name + "\" se fue a la papelera"); screen = Screen::Hub; hubLoaded = false; }
@@ -539,6 +550,116 @@ void placeAt(const RayHit& h) {
     }
 }
 
+// ---------- Añadir recurso: elegir un dibujo o traer tu modelo 3D ----------
+bool addOpen = false;
+Kind addKind = Kind::Deco;
+std::string addName, addArt = "arbusto", addModel, addTeam = "enemigo";
+
+void openAddAsset(Kind k) {
+    addOpen = true; addKind = k; addModel.clear(); addArt = k == Kind::Tile ? "piedra" : (k == Kind::Actor ? "slime" : "arbusto");
+    addName = std::string(kindName(k)) + " " + std::to_string(cur.assets.size() + 1);
+    addTeam = "enemigo";
+}
+
+void drawAddAsset(float W, float H) {
+    if (!addOpen) return;
+    const ui::Input& in = ui::input();
+    gfx::rect(0, 0, W, H, Col(0, 0, 0, 0.62f));
+    const float w = std::min(900.f, W - 40), h = std::min(600.f, H - 40), x = (W - w) * 0.5f, y = (H - h) * 0.5f;
+    ui::useMouse();
+    gfx::shadowRect(x, y, w, h, 20);
+    gfx::rect(x, y, w, h, hubBg(), 20, 3, black());
+    gfx::rect(x + 3, y + 3, w - 6, 60, sheet(), 17);
+    gfx::rect(x, y + 62, w, 3, black());
+    gfx::text(x + 22, y + 17, "Nuevo recurso", txt(), gfx::S24, true);
+    if (ui::iconButton(x + w - 56, y + 11, 42, "i_close", card2())) { addOpen = false; return; }
+    // tipo
+    float tx = x + 22;
+    const Kind kinds[] = {Kind::Tile, Kind::Deco, Kind::Actor, Kind::Prop, Kind::Item, Kind::Weapon};
+    for (Kind k : kinds) {
+        const float bw = gfx::textWidth(kindName(k), gfx::S16, true) + 30;
+        if (ui::button(tx, y + 82, bw, 40, kindName(k), addKind == k ? blue() : card(), addKind == k ? Col(1, 1, 1) : txt(), "", gfx::S16, true)) {
+            addKind = k;
+            if (k == Kind::Tile) addModel.clear();
+        }
+        tx += bw + 8;
+    }
+    gfx::text(x + 22, y + 140, "Nombre", dim(), gfx::S14);
+    ui::textField("addname", x + 22, y + 160, 300, 42, addName, "Nombre");
+    if (addKind == Kind::Actor) {
+        gfx::text(x + 350, y + 140, "Es", dim(), gfx::S14);
+        const char* teams[] = {"jugador", "enemigo", "npc"};
+        const char* names[] = {"Jugador", "Enemigo", "NPC"};
+        float bx = x + 350;
+        for (int i = 0; i < 3; i++) {
+            const float bw = gfx::textWidth(names[i], gfx::S14, true) + 28;
+            if (ui::button(bx, y + 162, bw, 38, names[i], addTeam == teams[i] ? blue() : card(), addTeam == teams[i] ? Col(1, 1, 1) : txt(), "", gfx::S14, true)) addTeam = teams[i];
+            bx += bw + 8;
+        }
+    }
+    // dos formas: dibujo o modelo
+    const float cy = y + 222, ch = h - 222 - 84, cw = (w - 22 * 3) * 0.5f;
+    const float lx = x + 22, rx = lx + cw + 22;
+    const bool usingModel = !addModel.empty();
+    gfx::rect(lx, cy, cw, ch, sheet(), 16, 3, !usingModel ? blue() : black());
+    gfx::text(lx + 18, cy + 14, "Un dibujo", txt(), gfx::S19, true);
+    gfx::text(lx + 18, cy + 42, "Se ve de frente, como en Forja 2D", dim(), gfx::S14);
+    const float g = 58;
+    for (int i = 0; i < gfx::artCount(); i++) {
+        const int cols = std::max(1, (int)((cw - 36) / g));
+        const float ax = lx + 18 + (i % cols) * g, ay = cy + 74 + (i / cols) * g;
+        const bool on = !usingModel && addArt == gfx::artName(i);
+        gfx::rect(ax, ay, g - 8, g - 8, card(), 8, on ? 3.f : 0.f, blue());
+        gfx::art(i, ax + 5, ay + 5, g - 18, g - 18);
+        if (ui::clicked(ax, ay, g - 8, g - 8)) { addArt = gfx::artName(i); addModel.clear(); }
+    }
+    gfx::rect(rx, cy, cw, ch, sheet(), 16, 3, usingModel ? blue() : black());
+    gfx::icon("i_box", rx + 18, cy + 14, 26);
+    gfx::text(rx + 52, cy + 14, "Tu modelo 3D", txt(), gfx::S19, true);
+    gfx::text(rx + 18, cy + 42, ".glb  .gltf  .obj · con texturas y animaciones", dim(), gfx::S14);
+    if (addKind == Kind::Tile) {
+        gfx::textCentered(rx + cw * 0.5f, cy + ch * 0.5f, "Los tiles son cubos: elige un dibujo.", dim(), gfx::S16);
+        gfx::textCentered(rx + cw * 0.5f, cy + ch * 0.5f + 26, "Para modelos usa Deco, Actor, Prop...", dim(), gfx::S16);
+    } else {
+        const float ps = std::min(cw - 36, ch - 150);
+        gfx::rect(rx + (cw - ps) * 0.5f, cy + 70, ps, ps, card(), 12);
+        if (usingModel) {
+            Asset tmp; tmp.id = "#nuevo"; tmp.model = addModel; tmp.size = 1; tmp.art = addArt;
+            world::drawAssetThumb(cur, tmp, rx + (cw - ps) * 0.5f, cy + 70, ps, 0x333336);
+            const model::Model& m = model::get(cur.modelPath(tmp));
+            std::string info = files::baseName(addModel) + " · " + std::to_string(m.tris) + " triángulos";
+            if (!m.anims.empty()) info += " · " + std::to_string(m.anims.size()) + " animaciones";
+            gfx::textCentered(rx + cw * 0.5f, cy + 70 + ps + 16, gfx::ellipsize(info, cw - 30, gfx::S14), txt(), gfx::S14);
+        } else gfx::textCentered(rx + cw * 0.5f, cy + 70 + ps * 0.5f, "Sin modelo", dim(), gfx::S16);
+        if (ui::button(rx + 18, cy + ch - 56, cw - 36, 42, usingModel ? "Elegir otro" : "Elegir archivo", blue(), Col(1, 1, 1), "i_folder", gfx::S16, true)) {
+            const std::string f = plat::pickFile("Elige tu modelo 3D", "Modelos 3D (*.glb, *.gltf, *.obj)", "*.glb;*.gltf;*.obj");
+            if (!f.empty()) {
+                if (cur.dir.empty()) save();
+                std::string rel, err;
+                if (packager::importModel(cur, f, rel, err)) {
+                    addModel = rel;
+                    std::string n = files::baseName(f);
+                    const size_t dot = n.find_last_of('.');
+                    if (dot != std::string::npos) n = n.substr(0, dot);
+                    if (!n.empty()) addName = n;
+                } else ui::toast(err);
+            }
+        }
+    }
+    if (ui::button(x + w - 222, y + h - 66, 200, 48, "Crear", mint(), black(), "i_check", gfx::S19, true) || (in.keyPressed == plat::KEY_ENTER && !ui::anyFieldFocused())) {
+        Asset a;
+        a.id = newId(); a.name = addName.empty() ? "Recurso" : addName; a.kind = addKind;
+        a.art = addArt; a.model = addKind == Kind::Tile ? "" : addModel;
+        if (addKind == Kind::Actor) a.team = addTeam;
+        if (a.art == "antorcha") a.light = 6;
+        cur.assets.push_back(a);
+        selAsset = a.id; panelKind = a.kind; tool = Tool::Paint;
+        addOpen = false;
+        save();
+        ui::toast("\"" + a.name + "\" listo: tócalo en el mapa para ponerlo");
+    }
+}
+
 void drawMap(float W, float H) {
     Scene* sp = scene();
     if (!sp) { screen = Screen::Board; return; }
@@ -552,6 +673,10 @@ void drawMap(float W, float H) {
         if (in.ctrl && in.keyPressed == 'Z') undo();
         if (in.ctrl && in.keyPressed == 'Y') redo();
         if (in.ctrl && in.keyPressed == 'S') save();
+        // R: girar el objeto elegido (para tus modelos)
+        if ((in.keyPressed == 'R' || in.chars == "r" || in.chars == "R") && !in.ctrl && selectedObject >= 0 && selectedObject < (int)s.objects.size()) {
+            pushUndo(); s.objects[selectedObject].rotY += 3.14159265f * 0.5f; dirtyProject = true;
+        }
         if ((in.keyPressed == plat::KEY_DELETE || in.keyPressed == plat::KEY_BACKSPACE) && selectedObject >= 0 && selectedObject < (int)s.objects.size()) {
             pushUndo(); s.objects.erase(s.objects.begin() + selectedObject); selectedObject = -1;
         }
@@ -669,7 +794,7 @@ void drawMap(float W, float H) {
 
     // ----- ajustes de la escena -----
     if (settingsOpen) {
-        const float pw = 340, ph = 330, px = W - 86 - pw - 10, py = topH + 14;
+        const float pw = 340, ph = 470, px = W - 86 - pw - 10, py = topH + 14;
         ui::useMouse();
         gfx::shadowRect(px, py, pw, ph, 16);
         gfx::rect(px, py, pw, ph, sheet(), 16, 3, black());
@@ -690,6 +815,19 @@ void drawMap(float W, float H) {
             const float cx = px + 18 + i * 50;
             gfx::rect(cx, py + 224, 42, 42, hex(skies[i]), 10, s.sky == skies[i] ? 3.f : 2.f, s.sky == skies[i] ? blue() : black());
             if (ui::clicked(cx, py + 224, 42, 42)) { s.sky = skies[i]; dirtyProject = true; }
+        }
+        gfx::text(px + 18, py + 280, "Hora del día", dim(), gfx::S14);
+        const char* hours[] = {"dia", "tarde", "noche"};
+        const char* hourNames[] = {"Día", "Tarde", "Noche"};
+        for (int i = 0; i < 3; i++) {
+            const float hx = px + 18 + i * ((pw - 36) / 3);
+            if (ui::button(hx, py + 300, (pw - 36) / 3 - 6, 38, hourNames[i], s.light == hours[i] ? blue() : card(), s.light == hours[i] ? Col(1, 1, 1) : txt(), "", gfx::S14)) {
+                s.light = hours[i]; dirtyProject = true;
+            }
+        }
+        gfx::text(px + 18, py + 354, "Sombras del sol", dim(), gfx::S14);
+        if (ui::button(px + 18, py + 374, 140, 36, s.shadows ? "Encendidas" : "Apagadas", s.shadows ? mint() : card(), s.shadows ? black() : txt(), "", gfx::S14)) {
+            s.shadows = !s.shadows; dirtyProject = true;
         }
         if (ui::button(px + 18, py + ph - 52, pw - 36, 40, "Listo", mint(), black())) settingsOpen = false;
     }
@@ -780,7 +918,7 @@ void drawMap(float W, float H) {
             const float ry = py + 134 + i * rowH;
             gfx::rect(px + 18, ry, 46, 46, card(), 9, 2, black());
             if (!h.art.empty()) gfx::art(gfx::artIndex(h.art), px + 23, ry + 5, 36, 36);
-            else gfx::textCentered(px + 41, ry + 23, "—", dim(), gfx::S16);
+            else gfx::textCentered(px + 41, ry + 23, "-", dim(), gfx::S16);
             if (ui::clicked(px + 18, ry, 46, 46)) {
                 // pasa al siguiente dibujo (y al final, sin dibujo)
                 int k = h.art.empty() ? 0 : gfx::artIndex(h.art) + 1;
@@ -818,7 +956,7 @@ void drawMap(float W, float H) {
     }
     float cx = 8;
     const float cy = panelTop + 90, cs = 92;
-    if (ui::clicked(cx, cy, cs, cs)) ui::toast("Agregar recursos (dibujar o importar tus modelos): etapa 4");
+    if (ui::clicked(cx, cy, cs, cs)) openAddAsset(panelKind);
     gfx::rect(cx, cy, cs, cs, blue(), 8);
     gfx::icon("i_pencil", cx + 26, cy + 14, 40);
     gfx::textCentered(cx + cs * 0.5f, cy + cs - 20, "Añadir", Col(1, 1, 1), gfx::S16);
@@ -827,7 +965,8 @@ void drawMap(float W, float H) {
         if (a.kind != panelKind) continue;
         const bool on = selAsset == a.id && tool == Tool::Paint;
         gfx::rect(cx, cy, cs, cs, hex(0x2C2C2F), 8, on ? 3.f : 0.f, blue());
-        gfx::art(gfx::artIndex(a.art), cx + 14, cy + 10, cs - 28, cs - 28);
+        if (a.model.empty()) gfx::art(gfx::artIndex(a.art), cx + 14, cy + 10, cs - 28, cs - 28);
+        else world::drawAssetThumb(cur, a, cx + 3, cy + 3, cs - 6, 0x2C2C2F);
         gfx::rect(cx + cs - 32, cy + cs - 32, 28, 28, blue(), 5, 2, black());
         gfx::icon("i_gear", cx + cs - 29, cy + cs - 29, 22);
         if (!a.scripts.empty()) {
@@ -852,11 +991,14 @@ void editor::init() {}
 
 void editor::frame(int w, int h) {
     const float W = (float)w, H = (float)h;
-    ui::setBlocked(confirm.open || (screen == Screen::Hub && newOpen));
+    ui::setBlocked(confirm.open || (screen == Screen::Hub && newOpen) || (screen == Screen::Map && addOpen));
     switch (screen) {
         case Screen::Hub: drawHub(W, H); break;
         case Screen::Board: drawBoard(W, H); break;
-        case Screen::Map: drawMap(W, H); break;
+        case Screen::Map:
+            drawMap(W, H);
+            if (addOpen) { ui::setBlocked(confirm.open); drawAddAsset(W, H); }
+            break;
         case Screen::Script: {
             const auto r = scripteditor::frame(cur, W, H, dirtyProject);
             if (r == scripteditor::Close) { save(); screen = Screen::Map; }
@@ -884,6 +1026,8 @@ void editor::debugOpen(const std::string& what) {
     if (what == "tarjetas") hubCards = true;
     std::string w = what;
     const bool play = w.rfind("jugar", 0) == 0;
+    const bool models = w.find("modelos") != std::string::npos;
+    if (models) w = play ? "jugar" : "mapa";
     if (w == "bloques" || w == "datos" || w == "ui" || w == "jugar") w = "mapa";
     if (w == "jugar_rpg") w = "rpg";
     if (w == "jugar_primera") w = "primera";
@@ -897,7 +1041,34 @@ void editor::debugOpen(const std::string& what) {
         openProject(*pick);
         if (w != "tablero") openScene(cur.startScene);
     }
+    if (models && std::getenv("FORJA_EJEMPLOS")) {
+        // escena de prueba: tus modelos, agua, antorchas y atardecer
+        const std::string ej = std::getenv("FORJA_EJEMPLOS");
+        std::string rel, err;
+        Asset robot; robot.id = "robot"; robot.name = "Robot"; robot.kind = Kind::Actor; robot.team = "jugador"; robot.art = "heroe"; robot.size = 1.6f;
+        if (packager::importModel(cur, ej + "/robot.glb", rel, err)) robot.model = rel; else std::fprintf(stderr, "robot: %s\n", err.c_str());
+        Asset arbol; arbol.id = "arbol"; arbol.name = "Árbol"; arbol.kind = Kind::Deco; arbol.art = "arbusto"; arbol.size = 3.2f;
+        if (packager::importModel(cur, ej + "/arbol.obj", rel, err)) arbol.model = rel; else std::fprintf(stderr, "arbol: %s\n", err.c_str());
+        cur.assets.push_back(robot); cur.assets.push_back(arbol);
+        Scene& s = *scene();
+        for (Object& o : s.objects) if (o.asset == "heroe") o.asset = "robot";
+        auto put = [&](const char* a, float x, float y, float z) { Object o; o.id = newId(); o.asset = a; o.pos = V3(x + 0.5f, y, z + 0.5f); s.objects.push_back(o); };
+        put("arbol", 3, 1, -2); put("arbol", 6, 1, 2); put("arbol", 17, 1, -2); put("antorcha", 9, 1, 1); put("antorcha", 2, 1, 1);
+        for (int x = 14; x <= 15; x++) for (int z = -2; z <= 2; z++) { s.blocks[{x, -1, z}] = "agua"; s.blocks[{x, -2, z}] = "arena"; }
+        for (int z = -2; z <= 2; z++) s.blocks[{27, 0, z}] = "piedra";
+        s.light = w == "jugar" ? "dia" : "tarde";
+        if (std::getenv("FORJA_HORA")) s.light = std::getenv("FORJA_HORA");
+        world::markDirty();
+        save();
+        frameScene(s);
+        if (what == std::string("recurso_modelos")) { scripteditor::open("robot"); scripteditor::showProps(true); screen = Screen::Script; }
+        if (what == std::string("anadir_modelos")) { openAddAsset(Kind::Actor); addModel = robot.model; addName = "Robot"; }
+    }
     if (what == "bloques") { scripteditor::open("aldeano"); screen = Screen::Script; }
+    if (what == std::string("exportar_modelos")) {
+        std::string out, err;
+        if (packager::exportGame(cur, out, err)) std::printf("EXPORTADO %s\n", out.c_str()); else std::printf("ERROR %s\n", err.c_str());
+    }
     if (what == "datos") dataOpen = true;
     if (what == "ui") hudOpen = true;
     if (play) startPlay(curScene);

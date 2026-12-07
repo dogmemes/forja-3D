@@ -1,5 +1,6 @@
 // Forja 3D — ver blocks.h
 #include "blocks.h"
+#include "sound.h"
 
 const std::vector<blocks::Category>& blocks::categories() {
     static const std::vector<Category> c = {
@@ -43,6 +44,8 @@ const std::vector<blocks::Def>& blocks::defs() {
         {"size", 4, "Tamaño {}", "N", {"1.5"}},
         {"hide", 4, "Esconderse", "", {}},
         {"show", 4, "Mostrarse", "", {}},
+        {"anim", 4, "Animar {}", "T", {"caminar"}},
+        {"particles", 4, "Echar chispas {}", "P", {"amarillo"}},
         // Escena
         {"shoot", 5, "Disparar {}", "A", {"bola_fuego"}},
         {"spawn", 5, "Crear {} aquí", "A", {"moneda"}},
@@ -51,6 +54,8 @@ const std::vector<blocks::Def>& blocks::defs() {
         {"win", 5, "Ganar el juego", "", {}},
         {"lose", 5, "Perder el juego", "", {}},
         {"scene", 5, "Ir a la escena {}", "S", {""}},
+        {"sound", 5, "Sonar {}", "M", {"moneda"}},
+        {"daytime", 5, "Poner la hora {}", "H", {"noche"}},
     };
     return d;
 }
@@ -68,6 +73,9 @@ std::vector<std::pair<std::string, std::string>> blocks::options(char type, cons
         case 'D': for (const char* s : {"derecha", "izquierda", "adelante", "atrás", "arriba", "abajo"}) o.push_back({s, s}); break;
         case 'K': for (const char* s : {"Espacio", "Arriba", "Abajo", "Izquierda", "Derecha", "Enter", "Z", "X", "C", "E", "F", "Q", "R"}) o.push_back({s, s}); break;
         case 'C': o = {{"=", "="}, {"<", "<"}, {">", ">"}}; break;
+        case 'P': for (const char* c : {"amarillo", "rojo", "azul", "verde", "blanco", "morado", "naranja"}) o.push_back({c, c}); break;
+        case 'M': for (const std::string& n : sound::names()) o.push_back({n, n}); break;
+        case 'H': o = {{"dia", "día"}, {"tarde", "tarde"}, {"noche", "noche"}}; break;
         case 'V': for (const Var& v : p.vars) o.push_back({v.name, v.name}); break;
         case 'A':
             o.push_back({"jugador", "Jugador"});
@@ -85,6 +93,7 @@ std::string blocks::shown(char type, const std::string& value, const Project& p)
         if (value == "jugador") return "Jugador";
         if (const Asset* a = p.asset(value)) return a->name;
     }
+    if (type == 'H' && value == "dia") return "día";
     if (value.empty()) return type == 'S' ? "elige" : "";
     return value;
 }

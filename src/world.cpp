@@ -7,6 +7,8 @@
 #include <vector>
 #include "gfx.h"
 #include "glapi.h"
+#include "model.h"
+#include "plat.h"
 
 V3 Camera::eye() const {
     const float cp = std::cos(pitch);
@@ -22,35 +24,71 @@ layout(location=1) in vec3 aNor;
 layout(location=2) in vec2 aUV;
 layout(location=3) in vec4 aCol;
 uniform mat4 uVP;
-out vec3 vNor; out vec2 vUV; out vec4 vCol; out vec3 vPos;
-void main() { gl_Position = uVP * vec4(aPos, 1.0); vNor = aNor; vUV = aUV; vCol = aCol; vPos = aPos; })";
+uniform mat4 uLVP;
+uniform int uWave;
+uniform float uTime;
+out vec3 vNor; out vec2 vUV; out vec4 vCol; out vec3 vPos; out vec4 vLPos;
+void main() {
+    vec3 p = aPos;
+    if (uWave == 1 && aNor.y > 0.5) p.y += sin(p.x * 1.7 + uTime * 2.0) * 0.04 + cos(p.z * 1.3 + uTime * 1.6) * 0.04;
+    gl_Position = uVP * vec4(p, 1.0);
+    vNor = aNor; vUV = aUV; vCol = aCol; vPos = p;
+    vLPos = uLVP * vec4(p, 1.0);
+})";
 
+// uLit: 0 sin luz (líneas, sombritas), 1 con luz y normal (bloques, modelos), 2 con luz sin normal (dibujos parados)
 const char* FS = R"(#version 330 core
-in vec3 vNor; in vec2 vUV; in vec4 vCol; in vec3 vPos;
+in vec3 vNor; in vec2 vUV; in vec4 vCol; in vec3 vPos; in vec4 vLPos;
 uniform sampler2D uTex;
+uniform sampler2D uShadow;
 uniform int uLit;
+uniform int uShadowOn;
 uniform vec3 uCam; uniform vec3 uFog; uniform float uFogFar;
+uniform vec3 uSun; uniform vec3 uSunCol; uniform vec3 uAmb;
+uniform int uNL; uniform vec4 uPL[8]; uniform vec3 uPLc[8];
 out vec4 oCol;
+float shadowAt(vec3 n) {
+    if (uShadowOn == 0) return 1.0;
+    vec3 p = vLPos.xyz / vLPos.w * 0.5 + 0.5;
+    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
+    float bias = 0.0012 + 0.0025 * (1.0 - abs(dot(n, uSun)));
+    float s = 0.0;
+    vec2 ts = vec2(1.0 / 2048.0);
+    for (int x = -1; x <= 1; x++)
+        for (int y = -1; y <= 1; y++)
+            s += (p.z - bias > texture(uShadow, p.xy + vec2(x, y) * ts).r) ? 0.0 : 1.0;
+    return s / 9.0;
+}
 void main() {
     vec4 t = texture(uTex, vUV) * vCol;
     if (t.a < 0.08) discard;
-    if (uLit == 1) {
-        vec3 L = normalize(vec3(0.45, 0.85, 0.35));
-        float d = max(dot(normalize(vNor), L), 0.0);
-        t.rgb *= 0.62 + 0.45 * d;
-        float f = clamp((length(vPos - uCam) - uFogFar * 0.55) / (uFogFar * 0.45), 0.0, 1.0);
-        t.rgb = mix(t.rgb, uFog, f * 0.85);
+    if (uLit != 0) {
+        vec3 n = normalize(vNor);
+        float d = uLit == 1 ? max(dot(n, uSun), 0.0) : 0.55;
+        vec3 c = uAmb + uSunCol * d * shadowAt(uLit == 1 ? n : uSun);
+        for (int i = 0; i < 8; i++) {
+            if (i >= uNL) break;
+            vec3 L = uPL[i].xyz - vPos;
+            float k = clamp(1.0 - length(L) / uPL[i].w, 0.0, 1.0);
+            float f = uLit == 1 ? max(dot(n, normalize(L)), 0.0) * 0.7 + 0.3 : 1.0;
+            c += uPLc[i] * k * k * f;
+        }
+        t.rgb *= c;
+        float fo = clamp((length(vPos - uCam) - uFogFar * 0.55) / (uFogFar * 0.45), 0.0, 1.0);
+        t.rgb = mix(t.rgb, uFog, fo * 0.85);
     }
     oCol = t;
 })";
 
-struct V { float x, y, z, nx, ny, nz, u, v, r, g, b, a; };
+using V = MVert;
 
-GLuint prog = 0, vao = 0, vbo = 0, whiteTex = 0, blobTex = 0;
-GLint uVP, uTex, uLit, uCam, uFog, uFogFar;
-// una malla por escena (la del editor y las de las miniaturas)
-struct Mesh { GLuint vao = 0, vbo = 0; size_t count = 0, blocks = (size_t)-1; bool dirty = true; };
+GLuint prog = 0, vao = 0, vbo = 0, whiteTex = 0, blobTex = 0, shadowFbo = 0, shadowTex = 0;
+GLint uVP, uTex, uLit, uCam, uFog, uFogFar, uLVP, uShadow, uShadowOn, uSun, uSunCol, uAmb, uNL, uPL, uPLc, uWave, uTime;
+const int SM = 2048;
+// una malla por escena (la del editor y las de las miniaturas): bloques y agua aparte
+struct Mesh { GLuint vao = 0, vbo = 0, wvao = 0, wvbo = 0; size_t count = 0, wcount = 0, blocks = (size_t)-1; bool dirty = true; };
 std::map<const Scene*, Mesh> meshes;
+const std::vector<world::Particle>* particles = nullptr;
 
 GLuint sh(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
@@ -106,22 +144,42 @@ void cube(std::vector<V>& out, float x, float y, float z, float sx, float sy, fl
     }
 }
 
-void setupVao(GLuint a, GLuint b);
+bool waterTile(const Project& p, const std::string& tile) {
+    const Asset* a = p.asset(tile);
+    return (a ? a->art : tile) == "agua";
+}
+
+void upload(GLuint& va, GLuint& vb, const std::vector<V>& verts) {
+    if (!va) { glGenVertexArrays(1, &va); glGenBuffers(1, &vb); setupVao(va, vb); }
+    glBindBuffer(GL_ARRAY_BUFFER, vb);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(V)), verts.data(), GL_STATIC_DRAW);
+}
+
 void buildMesh(const Project& p, const Scene& s, Mesh& m) {
-    std::vector<V> verts;
+    std::vector<V> verts, water;
     verts.reserve(s.blocks.size() * 12);
+    std::map<std::string, bool> isWater;
+    auto wat = [&](const std::string& t) { auto it = isWater.find(t); if (it != isWater.end()) return it->second; return isWater[t] = waterTile(p, t); };
     for (const auto& [c, tile] : s.blocks) {
         const Asset* a = p.asset(tile);
         const std::string art = a ? a->art : tile;
+        const bool w = wat(tile);
         int mask = 0;
         const Cell nb[6] = {{c.x + 1, c.y, c.z}, {c.x - 1, c.y, c.z}, {c.x, c.y + 1, c.z}, {c.x, c.y - 1, c.z}, {c.x, c.y, c.z + 1}, {c.x, c.y, c.z - 1}};
-        for (int f = 0; f < 6; f++) if (!s.blocks.count(nb[f])) mask |= 1 << f;
-        if (mask) cube(verts, (float)c.x, (float)c.y, (float)c.z, 1, 1, 1, art, mask, 1.f, art == "pasto");
+        for (int f = 0; f < 6; f++) {
+            auto it = s.blocks.find(nb[f]);
+            // el agua deja ver lo de atrás; entre agua y agua no hay cara
+            if (it == s.blocks.end() || (!w && wat(it->second))) mask |= 1 << f;
+        }
+        if (!mask) continue;
+        if (w) {
+            const bool top = !s.blocks.count(nb[2]);
+            cube(water, (float)c.x, (float)c.y, (float)c.z, 1, top ? 0.86f : 1.f, 1, art, mask, 0.72f, false);
+        } else cube(verts, (float)c.x, (float)c.y, (float)c.z, 1, 1, 1, art, mask, 1.f, art == "pasto");
     }
-    if (!m.vao) { glGenVertexArrays(1, &m.vao); glGenBuffers(1, &m.vbo); setupVao(m.vao, m.vbo); }
-    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(V)), verts.data(), GL_STATIC_DRAW);
-    m.count = verts.size(); m.blocks = s.blocks.size(); m.dirty = false;
+    upload(m.vao, m.vbo, verts);
+    upload(m.wvao, m.wvbo, water);
+    m.count = verts.size(); m.wcount = water.size(); m.blocks = s.blocks.size(); m.dirty = false;
 }
 
 void drawStream(const std::vector<V>& verts, GLenum mode) {
@@ -138,15 +196,63 @@ float groundUnder(const Scene& s, float x, float y, float z) {
         if (s.blocks.count({cx, cy, cz})) return (float)cy + 1;
     return -1000;
 }
+
+GLuint texFor(const model::Batch& b) {
+    if (!b.model || b.tex < 0 || (size_t)b.tex >= b.model->texs.size()) return whiteTex;
+    model::Tex& t = const_cast<model::Tex&>(b.model->texs[b.tex]);
+    if (!t.gl && t.img.w > 0) {
+        glGenTextures(1, &t.gl);
+        glBindTexture(GL_TEXTURE_2D, t.gl);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t.img.w, t.img.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, t.img.rgba.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        // texturas chicas (pixel art) se ven nítidas
+        const bool pixel = t.img.w <= 64 && t.img.h <= 64;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, pixel ? GL_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, pixel ? GL_NEAREST : GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    }
+    return t.gl ? t.gl : whiteTex;
 }
+
+M4 ortho(float l, float r, float b, float t, float n, float f) {
+    M4 m;
+    m.at(0, 0) = 2 / (r - l); m.at(1, 1) = 2 / (t - b); m.at(2, 2) = -2 / (f - n);
+    m.at(0, 3) = -(r + l) / (r - l); m.at(1, 3) = -(t + b) / (t - b); m.at(2, 3) = -(f + n) / (f - n);
+    return m;
+}
+
+// la hora del día: de dónde viene el sol, de qué color, y la luz de ambiente
+struct Light { V3 sun; Col sunCol, amb; float skyK; Col skyTint; };
+Light lightFor(const Scene& s) {
+    if (s.light == "noche") return {norm(V3(-0.35f, 0.8f, 0.45f)), Col(0.30f, 0.36f, 0.58f), Col(0.20f, 0.23f, 0.36f), 0.30f, Col(0.05f, 0.07f, 0.2f)};
+    if (s.light == "tarde") return {norm(V3(0.85f, 0.42f, 0.3f)), Col(0.95f, 0.62f, 0.38f), Col(0.48f, 0.40f, 0.42f), 0.75f, Col(1.f, 0.55f, 0.3f)};
+    return {norm(V3(0.45f, 0.85f, 0.35f)), Col(0.48f, 0.46f, 0.42f), Col(0.60f, 0.61f, 0.64f), 1.f, Col(1, 1, 1)};
+}
+
+void drawModels(const std::vector<model::Batch>& batches) {
+    for (const model::Batch& b : batches) {
+        glBindTexture(GL_TEXTURE_2D, texFor(b));
+        drawStream(b.verts, GL_TRIANGLES);
+    }
+}
+}  // namespace
+
+void world::setParticles(const std::vector<Particle>* list) { particles = list; }
 
 bool world::init() {
     prog = glCreateProgram();
     glAttachShader(prog, sh(GL_VERTEX_SHADER, VS));
     glAttachShader(prog, sh(GL_FRAGMENT_SHADER, FS));
     glLinkProgram(prog);
-    uVP = glGetUniformLocation(prog, "uVP"); uTex = glGetUniformLocation(prog, "uTex"); uLit = glGetUniformLocation(prog, "uLit");
-    uCam = glGetUniformLocation(prog, "uCam"); uFog = glGetUniformLocation(prog, "uFog"); uFogFar = glGetUniformLocation(prog, "uFogFar");
+    GLint ok = 0;
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) { char log[1024]; glGetProgramInfoLog(prog, sizeof log, nullptr, log); std::fprintf(stderr, "programa 3D: %s\n", log); }
+    auto U = [](const char* n) { return glGetUniformLocation(prog, n); };
+    uVP = U("uVP"); uTex = U("uTex"); uLit = U("uLit"); uCam = U("uCam"); uFog = U("uFog"); uFogFar = U("uFogFar");
+    uLVP = U("uLVP"); uShadow = U("uShadow"); uShadowOn = U("uShadowOn"); uSun = U("uSun"); uSunCol = U("uSunCol"); uAmb = U("uAmb");
+    uNL = U("uNL"); uPL = U("uPL"); uPLc = U("uPLc"); uWave = U("uWave"); uTime = U("uTime");
     glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo); setupVao(vao, vbo);
     const unsigned char white[4] = {255, 255, 255, 255};
     glGenTextures(1, &whiteTex);
@@ -171,6 +277,20 @@ bool world::init() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    // el mapa de sombras del sol
+    glGenTextures(1, &shadowTex);
+    glBindTexture(GL_TEXTURE_2D, shadowTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, SM, SM, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &shadowFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return true;
 }
 
@@ -185,31 +305,127 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
     gfx::flush();
     Mesh& mesh = meshes[&s];
     if (mesh.dirty || mesh.blocks != s.blocks.size()) buildMesh(p, s, mesh);
+    const Light L = lightFor(s);
+    const float now = (float)plat::now();
+
+    // los modelos 3D de este cuadro (con su animación)
+    std::vector<model::Batch> batches;
+    std::vector<bool> isModel(s.objects.size(), false);
+    for (size_t i = 0; i < s.objects.size(); i++) {
+        const Object& o = s.objects[i];
+        const Asset* a = p.asset(o.asset);
+        if (!a || a->model.empty()) continue;
+        const model::Model& m = model::get(p.modelPath(*a));
+        if (!m.ok) continue;
+        isModel[i] = true;
+        int anim = o.anim;
+        float t = o.animTime;
+        if (anim == -2) {
+            anim = model::findAnim(m, "quieto");
+            if (anim < 0) anim = model::findAnim(m, "idle");
+            t = now;
+        }
+        const float k = ((int)i == selectedObject ? 1.25f : 1.f) * o.bright;
+        model::build(m, anim, t, o.pos, o.rotY, o.size > 0 ? o.size : a->size, k, batches);
+    }
+
+    // luces de las antorchas
+    float pl[32] = {}, plc[24] = {};
+    int nl = 0;
+    for (const Object& o : s.objects) {
+        const Asset* a = p.asset(o.asset);
+        if (!a || a->light <= 0 || nl >= 8) continue;
+        const float flick = 1.f + 0.08f * std::sin(now * 9.f + nl * 2.3f);
+        pl[nl * 4] = o.pos.x; pl[nl * 4 + 1] = o.pos.y + (o.size > 0 ? o.size : a->size) * 0.8f; pl[nl * 4 + 2] = o.pos.z; pl[nl * 4 + 3] = a->light * flick;
+        plc[nl * 3] = 1.0f; plc[nl * 3 + 1] = 0.62f; plc[nl * 3 + 2] = 0.28f;
+        nl++;
+    }
+
+    glUseProgram(prog);
+    glUniform1i(uTex, 0);
+    glUniform1i(uShadow, 1);
+    glUniform1i(uWave, 0);
+    glUniform1f(uTime, now);
+    glUniform3f(uSun, L.sun.x, L.sun.y, L.sun.z);
+    glUniform3f(uSunCol, L.sunCol.r, L.sunCol.g, L.sunCol.b);
+    glUniform3f(uAmb, L.amb.r, L.amb.g, L.amb.b);
+    glUniform1i(uNL, nl);
+    glUniform4fv(uPL, 8, pl);
+    glUniform3fv(uPLc, 8, plc);
+
+    // ----- sombras del sol (solo en vistas grandes: las miniaturas no las necesitan) -----
+    const bool shadows = s.shadows && (long)w * h > 250000;
+    M4 lvp;
+    if (shadows) {
+        const float R = std::clamp(cam.dist * 1.5f, 22.f, 70.f);
+        const V3 c = cam.target;
+        const V3 up = std::fabs(L.sun.y) > 0.98f ? V3(0, 0, 1) : V3(0, 1, 0);
+        lvp = ortho(-R, R, -R, R, 1.f, 260.f) * lookAt(c + L.sun * 120.f, c, up);
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
+        glViewport(0, 0, SM, SM);
+        glDisable(GL_SCISSOR_TEST);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glUniformMatrix4fv(uVP, 1, GL_FALSE, lvp.m);
+        glUniform1i(uLit, 0);
+        glUniform1i(uShadowOn, 0);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, whiteTex);
+        glActiveTexture(GL_TEXTURE0);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1.5f, 2.f);
+        glBindTexture(GL_TEXTURE_2D, gfx::artAtlasTexture());
+        glBindVertexArray(mesh.vao);
+        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)mesh.count);
+        drawModels(batches);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+    glUniformMatrix4fv(uLVP, 1, GL_FALSE, lvp.m);
+    glUniform1i(uShadowOn, shadows ? 1 : 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, shadows ? shadowTex : whiteTex);
+    glActiveTexture(GL_TEXTURE0);
+
     glViewport(x, winH - y - h, w, h);
     glEnable(GL_SCISSOR_TEST);
     glScissor(x, winH - y - h, w, h);
-    const Col sky = hex(s.sky);
+    const Col base = hex(s.sky);
+    const Col sky = Col(base.r * L.skyK, base.g * L.skyK, base.b * L.skyK).mix(L.skyTint, s.light == "dia" ? 0.f : 0.25f);
     glClearColor(sky.r, sky.g, sky.b, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glUseProgram(prog);
-    glUniform1i(uTex, 0);
-    glActiveTexture(GL_TEXTURE0);
     const V3 eye = cam.eye();
     glUniform3f(uCam, eye.x, eye.y, eye.z);
-    glUniform3f(uFog, sky.r, sky.g, sky.b);
+    const Col fog = sky.mix(Col(1, 1, 1), s.light == "noche" ? 0.08f : 0.3f);
+    glUniform3f(uFog, fog.r, fog.g, fog.b);
     glUniform1f(uFogFar, 140.f);
 
-    // cielo: degradado de arriba (más fuerte) a abajo (más claro)
+    // cielo: degradado de arriba (más fuerte) a abajo (más claro); de noche, estrellas
     {
         M4 id;
         glUniformMatrix4fv(uVP, 1, GL_FALSE, id.m);
         glUniform1i(uLit, 0);
         glBindTexture(GL_TEXTURE_2D, whiteTex);
         glDisable(GL_DEPTH_TEST);
-        const Col top = sky.mix(Col(0.15f, 0.35f, 0.75f), 0.35f), bot = sky.mix(Col(1, 1, 1), 0.45f);
+        glDisable(GL_BLEND);
+        const Col top = sky.mix(Col(0.15f, 0.35f, 0.75f).mix(L.skyTint, 0.3f), 0.35f), bot = fog;
         std::vector<V> q = {
             {-1, -1, 0, 0, 0, 1, 0, 0, bot.r, bot.g, bot.b, 1}, {1, -1, 0, 0, 0, 1, 0, 0, bot.r, bot.g, bot.b, 1}, {1, 1, 0, 0, 0, 1, 0, 0, top.r, top.g, top.b, 1},
             {-1, -1, 0, 0, 0, 1, 0, 0, bot.r, bot.g, bot.b, 1}, {1, 1, 0, 0, 0, 1, 0, 0, top.r, top.g, top.b, 1}, {-1, 1, 0, 0, 0, 1, 0, 0, top.r, top.g, top.b, 1}};
+        if (s.light == "noche") {
+            unsigned r = 12345;
+            for (int i = 0; i < 120; i++) {
+                r = r * 1103515245u + 12345u; const float sx = ((r >> 8) % 2000) / 1000.f - 1;
+                r = r * 1103515245u + 12345u; const float sy = ((r >> 8) % 1000) / 1000.f;
+                const float sz = 2.5f / w, szy = 2.5f / h, a = 0.5f + 0.5f * std::sin(now * 1.5f + i);
+                const V st[6] = {{sx, sy, 0, 0, 0, 1, 0, 0, 1, 1, 1, a}, {sx + sz, sy, 0, 0, 0, 1, 0, 0, 1, 1, 1, a}, {sx + sz, sy + szy, 0, 0, 0, 1, 0, 0, 1, 1, 1, a},
+                                 {sx, sy, 0, 0, 0, 1, 0, 0, 1, 1, 1, a}, {sx + sz, sy + szy, 0, 0, 0, 1, 0, 0, 1, 1, 1, a}, {sx, sy + szy, 0, 0, 0, 1, 0, 0, 1, 1, 1, a}};
+                q.insert(q.end(), st, st + 6);
+            }
+        }
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         drawStream(q, GL_TRIANGLES);
     }
 
@@ -229,6 +445,9 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
     glDrawArrays(GL_TRIANGLES, 0, (GLsizei)mesh.count);
     glDisable(GL_CULL_FACE);
 
+    // tus modelos
+    drawModels(batches);
+
     // grilla en el suelo (y = 0) alrededor del centro de la cámara
     if (showGrid) {
         glUniform1i(uLit, 0);
@@ -247,7 +466,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         glDepthMask(GL_TRUE);
     }
 
-    // sombritas bajo los objetos
+    // sombritas bajo los dibujos (los modelos ya tienen sombra de verdad)
     {
         glUniform1i(uLit, 0);
         glBindTexture(GL_TEXTURE_2D, blobTex);
@@ -255,7 +474,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         for (size_t i = 0; i < s.objects.size(); i++) {
             const Object& o = s.objects[i];
             const Asset* a = p.asset(o.asset);
-            if (!a || a->kind == Kind::Deco) continue;
+            if (!a || a->kind == Kind::Deco || (isModel[i] && shadows)) continue;
             const float gy = groundUnder(s, o.pos.x, o.pos.y + 0.5f, o.pos.z) + 0.01f;
             if (gy < -999) continue;
             const float r = 0.42f * (o.size > 0 ? o.size : a->size) * std::max(0.35f, 1.f - (o.pos.y - gy) * 0.12f);
@@ -273,7 +492,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
 
     // objetos: sus dibujos parados en el mundo, mirando siempre a la cámara (como en Forja 2D)
     {
-        glUniform1i(uLit, 0);
+        glUniform1i(uLit, 2);
         glBindTexture(GL_TEXTURE_2D, gfx::artAtlasTexture());
         // mirando a la cámara de frente (también desde arriba), con los pies en su lugar
         const V3 look = norm(cam.target - eye);
@@ -283,7 +502,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         for (size_t i = 0; i < s.objects.size(); i++) {
             const Object& o = s.objects[i];
             const Asset* a = p.asset(o.asset);
-            if (!a) continue;
+            if (!a || isModel[i]) continue;
             float u0, v0, u1, v1;
             artUV(o.art.empty() ? a->art : o.art, u0, v0, u1, v1);
             const float sz = o.size > 0 ? o.size : a->size;
@@ -323,11 +542,63 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         }
     }
 
+    // el agua (transparente, con olitas)
+    if (mesh.wcount) {
+        glUniform1i(uLit, 1);
+        glUniform1i(uWave, 1);
+        glBindTexture(GL_TEXTURE_2D, gfx::artAtlasTexture());
+        glDepthMask(GL_FALSE);
+        glBindVertexArray(mesh.wvao);
+        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)mesh.wcount);
+        glDepthMask(GL_TRUE);
+        glUniform1i(uWave, 0);
+    }
+
+    // partículas (chispas, polvo...)
+    if (particles && !particles->empty()) {
+        glUniform1i(uLit, 0);
+        glBindTexture(GL_TEXTURE_2D, whiteTex);
+        const V3 look = norm(cam.target - eye);
+        const V3 right = norm(cross(look, V3(0, 1, 0)));
+        const V3 up = norm(cross(right, look));
+        std::vector<V> q;
+        for (const Particle& pt : *particles) {
+            const V3 r = right * (pt.size * 0.5f), u = up * (pt.size * 0.5f);
+            const V3 A = pt.p - r - u, B = pt.p + r - u, C = pt.p + r + u, D = pt.p - r + u;
+            const V vs[6] = {{A.x, A.y, A.z, 0, 0, 1, 0, 0, pt.r, pt.g, pt.b, pt.a}, {B.x, B.y, B.z, 0, 0, 1, 0, 0, pt.r, pt.g, pt.b, pt.a}, {C.x, C.y, C.z, 0, 0, 1, 0, 0, pt.r, pt.g, pt.b, pt.a},
+                             {A.x, A.y, A.z, 0, 0, 1, 0, 0, pt.r, pt.g, pt.b, pt.a}, {C.x, C.y, C.z, 0, 0, 1, 0, 0, pt.r, pt.g, pt.b, pt.a}, {D.x, D.y, D.z, 0, 0, 1, 0, 0, pt.r, pt.g, pt.b, pt.a}};
+            q.insert(q.end(), vs, vs + 6);
+        }
+        glDepthMask(GL_FALSE);
+        drawStream(q, GL_TRIANGLES);
+        glDepthMask(GL_TRUE);
+    }
+
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
     int vw, vh;
     vw = gfx::viewW(); vh = gfx::viewH();
     glViewport(0, 0, vw, vh);
+}
+
+void world::drawAssetThumb(const Project& p, const Asset& a, float x, float y, float size, unsigned bg) {
+    if (!a.model.empty() && model::get(p.modelPath(a)).ok) {
+        static std::map<std::string, Scene> scenes;
+        static Project tp;   // un proyecto chiquito solo con este recurso (sirve aunque aún no esté en el juego)
+        tp.dir = p.dir;
+        tp.assets.assign(1, a);
+        tp.assets[0].scripts.clear();
+        Scene& sc = scenes[a.id];
+        sc.sky = bg; sc.shadows = false; sc.light = "dia";
+        Object o;
+        o.asset = a.id; o.rotY = (float)plat::now() * 0.8f;
+        sc.objects = {o};
+        Camera c;
+        c.target = V3(0, a.size * 0.5f, 0); c.dist = a.size * 2.4f; c.yaw = -0.5f; c.pitch = 0.25f; c.fov = 0.75f;
+        world::draw(tp, sc, c, (int)x, (int)y, (int)size, (int)size, gfx::viewH(), nullptr, "", false, -1);
+        return;
+    }
+    gfx::art(gfx::artIndex(a.art), x + size * 0.12f, y + size * 0.08f, size * 0.76f, size * 0.76f);
 }
 
 RayHit world::pick(const Project& p, const Scene& s, const Camera& cam, float mx, float my, int x, int y, int w, int h, bool objects) {

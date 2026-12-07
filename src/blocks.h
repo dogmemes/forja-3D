@@ -15,7 +15,7 @@ const std::vector<Category>& categories();
 
 // tipos de casilla:
 //  N número (o el nombre de una variable)   T texto (con {variable})   V variable   A recurso u "jugador"
-//  K tecla   D dirección   C comparación   S escena   R dibujo
+//  K tecla   D dirección   C comparación   S escena   R dibujo   P color   M sonido   H hora
 struct Def {
     const char* op;
     int cat;

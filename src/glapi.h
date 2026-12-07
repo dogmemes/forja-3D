@@ -63,11 +63,21 @@ typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; typedef unsigned char 
 #define GL_TEXTURE_SWIZZLE_RGBA 0x8E46
 #define GL_FRAMEBUFFER 0x8D40
 #define GL_RGB 0x1907
+#define GL_NONE 0
+#define GL_DEPTH_COMPONENT 0x1902
+#define GL_DEPTH_COMPONENT24 0x81A6
+#define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_TEXTURE1 0x84C1
+#define GL_CLAMP_TO_BORDER 0x812D
+#define GL_TEXTURE_BORDER_COLOR 0x1004
+#define GL_FRONT 0x0404
+#define GL_POLYGON_OFFSET_FILL 0x8037
 
 #define FGL_FUNCS(X) \
     X(void, glClear, GLbitfield) \
     X(void, glClearColor, GLfloat, GLfloat, GLfloat, GLfloat) \
     X(void, glViewport, GLint, GLint, GLsizei, GLsizei) \
+    X(void, glPolygonOffset, GLfloat, GLfloat) \
     X(void, glScissor, GLint, GLint, GLsizei, GLsizei) \
     X(void, glEnable, GLenum) \
     X(void, glDisable, GLenum) \
@@ -118,7 +128,14 @@ typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; typedef unsigned char 
     X(void, glUniform3f, GLint, GLfloat, GLfloat, GLfloat) \
     X(void, glUniform4f, GLint, GLfloat, GLfloat, GLfloat, GLfloat) \
     X(void, glUniformMatrix4fv, GLint, GLsizei, GLboolean, const GLfloat*) \
-    X(void, glBindFramebuffer, GLenum, GLuint)
+    X(void, glBindFramebuffer, GLenum, GLuint) \
+    X(void, glGenFramebuffers, GLsizei, GLuint*) \
+    X(void, glFramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint) \
+    X(void, glDrawBuffer, GLenum) \
+    X(void, glReadBuffer, GLenum) \
+    X(void, glTexParameterfv, GLenum, GLenum, const GLfloat*) \
+    X(void, glUniform4fv, GLint, GLsizei, const GLfloat*) \
+    X(void, glUniform3fv, GLint, GLsizei, const GLfloat*)
 
 // en un espacio de nombres propio para no chocar con los símbolos de opengl32 / libGL
 namespace fgl {

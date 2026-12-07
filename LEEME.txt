@@ -1,4 +1,4 @@
-Forja 3D - editor de juegos 3D (versión 0.3, etapa 3)
+Forja 3D - editor de juegos 3D (versión 1.0)
 
 Abre Forja3D.exe. Tus juegos se guardan en Documentos\Forja 3D, cada uno en su carpeta.
 
@@ -17,3 +17,16 @@ Probar: Flechas o WASD caminan, Espacio salta, X dispara, Esc vuelve al editor.
 En primera persona: clic derecho y arrastrar para mirar, clic para disparar.
 
 Necesita una tarjeta de video con OpenGL 3.3 (casi todas desde 2010).
+
+Tus modelos 3D: en el panel de abajo toca "Añadir" y elige "Tu modelo 3D" (.glb, .gltf u .obj).
+Las animaciones que se llamen quieto, caminar, saltar o nadar (o idle, walk, jump, swim) se usan solas.
+En el engranaje del recurso, botón "Recurso": alto, luz, cambiar modelo, borrar.
+Con la herramienta elegir, R gira el objeto.
+
+Ajustes de la escena: hora del día (día, tarde, noche) y sombras.
+Agua, arena, piedra y antorcha vienen de fábrica.
+
+Exportar: en el tablero, botón Exportar. El juego queda en
+Documentos\Forja 3D\Juegos exportados\<nombre>\<nombre>.exe (un solo archivo).
+
+En la carpeta "ejemplos" hay un robot y un árbol para probar.

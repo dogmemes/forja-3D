@@ -32,6 +32,8 @@ struct Asset {
     std::string team;                  // actores: jugador, enemigo, npc
     float size = 1.0f;                 // alto en bloques
     std::vector<Script> scripts;       // sus bloques
+    std::string model;                 // tu modelo 3D (ruta dentro de la carpeta del proyecto, ej. "modelos/robot.glb")
+    float light = 0;                   // da luz alrededor (bloques de radio), como la antorcha
 };
 
 struct Cell {
@@ -48,6 +50,8 @@ struct Object {
     std::string art;                   // dibujo cambiado con "Cambiar dibujo"
     float size = 0;                    // 0 = el del recurso
     float bright = 1;
+    int anim = -2;                     // animación del modelo (-2 = la de quieto, -1 = ninguna)
+    float animTime = 0;
 };
 
 // Datos: las variables del juego (monedas, vidas...)
@@ -59,6 +63,8 @@ struct Scene {
     std::string id, name;
     std::string mode = "plataformas";  // plataformas, primera, rpg
     unsigned sky = 0x66CBEE;
+    std::string light = "dia";         // dia, tarde, noche
+    bool shadows = true;
     std::map<Cell, std::string> blocks;   // celda -> id del tile
     std::vector<Object> objects;
 };
@@ -75,6 +81,7 @@ struct Project {
     const Asset* asset(const std::string& id) const;
     Asset* assetMut(const std::string& id);
     Var* var(const std::string& name);
+    std::string modelPath(const Asset& a) const;   // ruta completa del modelo (o "")
     Scene* scene(const std::string& id);
     Json toJson() const;
     static Project fromJson(const Json& j);

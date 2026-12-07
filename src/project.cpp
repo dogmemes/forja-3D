@@ -50,10 +50,17 @@ Asset* Project::assetMut(const std::string& id) {
     for (Asset& a : assets) if (a.id == id) return &a;
     return nullptr;
 }
+std::string Project::modelPath(const Asset& a) const {
+    if (a.model.empty()) return "";
+    return (dir.empty() ? std::string(".") : dir) + "/" + a.model;
+}
+
 Var* Project::var(const std::string& name) {
     for (Var& v : vars) if (v.name == name) return &v;
     return nullptr;
 }
+
+static void defaultAssets(Project& p);
 
 static Json blockJson(const Block& b) {
     Json o = Json::object();
@@ -95,6 +102,8 @@ Json Project::toJson() const {
         o["id"] = a.id; o["name"] = a.name; o["kind"] = kindKey(a.kind); o["art"] = a.art;
         if (!a.team.empty()) o["team"] = a.team;
         o["size"] = a.size;
+        if (!a.model.empty()) o["model"] = a.model;
+        if (a.light > 0) o["light"] = a.light;
         if (!a.scripts.empty()) {
             Json sc = Json::array();
             for (const Script& q : a.scripts) {
@@ -120,7 +129,7 @@ Json Project::toJson() const {
     Json ss = Json::array();
     for (const Scene& s : scenes) {
         Json o = Json::object();
-        o["id"] = s.id; o["name"] = s.name; o["mode"] = s.mode; o["sky"] = (double)s.sky;
+        o["id"] = s.id; o["name"] = s.name; o["mode"] = s.mode; o["sky"] = (double)s.sky; o["light"] = s.light; o["shadows"] = s.shadows;
         // bloques: lista compacta [x, y, z, índice del tile]
         std::vector<std::string> ids;
         Json bl = Json::array();
@@ -156,6 +165,7 @@ Project Project::fromJson(const Json& j) {
         Asset a;
         a.id = o["id"].str(); a.name = o["name"].str(); a.kind = kindFromKey(o["kind"].str()); a.art = o["art"].str();
         a.team = o["team"].str(); a.size = (float)o["size"].num(1);
+        a.model = o["model"].str(); a.light = (float)o["light"].num(0);
         for (size_t k = 0; k < o["scripts"].size(); k++) {
             const Json& so = o["scripts"][k];
             Script q;
@@ -166,6 +176,12 @@ Project Project::fromJson(const Json& j) {
             a.scripts.push_back(q);
         }
         p.assets.push_back(a);
+    }
+    {   // recursos nuevos de fábrica que no tenían los proyectos viejos
+        Project t;
+        defaultAssets(t);
+        for (const Asset& a : t.assets)
+            if ((a.id == "agua" || a.id == "arena" || a.id == "piedra" || a.id == "antorcha") && !p.asset(a.id)) p.assets.push_back(a);
     }
     if (!j.has("vars")) defaultData(p);   // proyectos de antes de la etapa 3
     else {
@@ -181,6 +197,7 @@ Project Project::fromJson(const Json& j) {
         Scene s;
         s.id = o["id"].str(newId()); s.name = o["name"].str("Escena"); s.mode = o["mode"].str("plataformas");
         s.sky = (unsigned)o["sky"].num(0x66CBEE);
+        s.light = o["light"].str("dia"); s.shadows = o["shadows"].boolean(true);
         const Json& pal = o["palette"];
         const Json& bl = o["blocks"];
         for (size_t k = 0; k + 3 < bl.size(); k += 4) {
@@ -219,6 +236,11 @@ static void defaultAssets(Project& p) {
     add("corazon", "Corazón", Kind::Item, "corazon");
     add("bandera", "Bandera", Kind::Prop, "bandera");
     add("bola_fuego", "Bola de fuego", Kind::Weapon, "bola_fuego");
+    add("agua", "Agua", Kind::Tile, "agua");
+    add("arena", "Arena", Kind::Tile, "arena");
+    add("piedra", "Piedra", Kind::Tile, "piedra");
+    add("antorcha", "Antorcha", Kind::Deco, "antorcha");
+    p.assets.back().light = 6;
 }
 
 static void obj(Scene& s, const char* asset, float x, float y, float z) {

@@ -43,5 +43,7 @@ bool exists(const std::string& path);
 bool moveToTrash(const std::string& path);
 long long fileTime(const std::string& path);
 std::string pickFile(const char* title, const char* filterDesc, const char* filterExts); // "" si se canceló
+std::string selfPath();     // la ruta de este mismo programa (para exportar juegos)
+void playWav(const std::string& wav);   // suena un .wav que está en memoria (debe seguir vivo mientras suena)
 
 }

@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <dirent.h>
+#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -189,4 +190,25 @@ std::vector<std::string> plat::listDirs(const std::string& path) {
 bool plat::exists(const std::string& path) { struct stat st; return stat(path.c_str(), &st) == 0; }
 bool plat::moveToTrash(const std::string& path) { return system(("gio trash \"" + path + "\" >/dev/null 2>&1").c_str()) == 0; }
 long long plat::fileTime(const std::string& path) { struct stat st; return stat(path.c_str(), &st) == 0 ? (long long)st.st_mtime : 0; }
-std::string plat::pickFile(const char*, const char*, const char*) { return std::string(); }
+std::string plat::pickFile(const char* title, const char*, const char* exts) {
+    // en Linux se usa zenity si está instalado (o FORJA_ARCHIVO para las pruebas)
+    if (const char* f = std::getenv("FORJA_ARCHIVO")) return f;
+    std::string cmd = std::string("zenity --file-selection --title=\"") + title + "\" 2>/dev/null";
+    (void)exts;
+    FILE* p = popen(cmd.c_str(), "r");
+    if (!p) return std::string();
+    char buf[2048] = {};
+    std::string out;
+    if (fgets(buf, sizeof buf, p)) out = buf;
+    pclose(p);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return out;
+}
+
+std::string plat::selfPath() {
+    char b[4096] = {};
+    const ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);
+    return n > 0 ? std::string(b, (size_t)n) : std::string();
+}
+
+void plat::playWav(const std::string&) {}   // en Linux (solo para probar) no suena

@@ -11,6 +11,8 @@
 #include "project.h"
 #include "ui.h"
 #include "world.h"
+#include "game.h"
+#include "packager.h"
 
 static void appendUtf8(std::string& s, unsigned c) {
     if (c < 0x80) s += (char)c;
@@ -22,6 +24,15 @@ int main(int, char**) {
     if (!plat::init("Forja 3D", 1366, 768)) { std::fprintf(stderr, "No se pudo abrir la ventana con OpenGL 3.3\n"); return 1; }
     if (!fglLoad() || !gfx::init() || !world::init()) { std::fprintf(stderr, "No se pudo preparar el dibujo\n"); return 1; }
     editor::init();
+
+    // ¿este programa es un juego exportado? entonces se juega directo, sin editor
+    Project embedded;
+    const bool standalone = packager::loadEmbedded(embedded);
+    if (standalone) {
+        plat::setTitle(embedded.name);
+        game::setStandalone(true);
+        game::start(embedded, embedded.startScene);
+    }
 
     // capturas automáticas (para revisar cómo se ve): FORJA_CAPTURA=archivo.png FORJA_PANTALLA=hub|nuevo|tablero|mapa
     const char* shot = std::getenv("FORJA_CAPTURA");
@@ -35,7 +46,7 @@ int main(int, char**) {
             }
         }
     }
-    if (what) editor::debugOpen(what);
+    if (what && !standalone) editor::debugOpen(what);
     int frames = 0;
     const int shotFrame = std::getenv("FORJA_CUADRO") ? std::atoi(std::getenv("FORJA_CUADRO")) : 4;
 
@@ -47,7 +58,7 @@ int main(int, char**) {
         plat::Event e;
         while (plat::poll(e)) {
             switch (e.type) {
-                case plat::Event::QUIT: if (editor::wantsQuit()) running = false; break;
+                case plat::Event::QUIT: if (standalone || editor::wantsQuit()) running = false; break;
                 case plat::Event::MOUSE_MOVE: in.mx = e.x; in.my = e.y; break;
                 case plat::Event::MOUSE_DOWN: in.mx = e.x; in.my = e.y; in.down[e.button] = true; in.pressed[e.button] = true; break;
                 case plat::Event::MOUSE_UP: in.mx = e.x; in.my = e.y; in.down[e.button] = false; in.released[e.button] = true; break;
@@ -67,7 +78,8 @@ int main(int, char**) {
         glClear(GL_COLOR_BUFFER_BIT);
         gfx::begin(w, h);
         ui::beginFrame(in);
-        editor::frame(w, h);
+        if (standalone) { if (!game::frame((float)w, (float)h, ui::input())) running = false; ui::drawToast(); }
+        else editor::frame(w, h);
         ui::endFrame();
         gfx::end();
         if (shot && ++frames == shotFrame) {

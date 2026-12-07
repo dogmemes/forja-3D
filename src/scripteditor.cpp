@@ -6,6 +6,11 @@
 #include "blocks.h"
 #include "gfx.h"
 #include "ui.h"
+#include "files.h"
+#include "model.h"
+#include "packager.h"
+#include "plat.h"
+#include "world.h"
 
 using namespace theme;
 
@@ -44,6 +49,7 @@ std::string editId;
 struct Dropdown { bool open = false; std::string* target = nullptr; char type = 0; float x = 0, y = 0; } dd;
 
 Project* P = nullptr;
+bool propsOpen = false, confirmDelete = false;
 bool* dirtyFlag = nullptr;
 
 std::vector<std::string> splitLabel(const char* label) {
@@ -62,7 +68,7 @@ std::string slotText(char type, const std::string& v) {
     return s.empty() ? " " : s;
 }
 float slotW(char type, const std::string& v) {
-    const bool list = std::string("VAKDCSR").find(type) != std::string::npos;
+    const bool list = std::string("VAKDCSRPMH").find(type) != std::string::npos;
     return std::max(36.f, gfx::textWidth(slotText(type, v), gfx::S16, true) + (list ? 38 : 22));
 }
 
@@ -105,7 +111,7 @@ void drawRow(std::vector<std::string>& args, const blocks::Def& d, float x, floa
         const char t = d.types[i];
         std::string& v = args[i];
         const float sw = slotW(t, v), sh = 30, sy = y + (h - sh) * 0.5f;
-        const bool list = std::string("VAKDCSR").find(t) != std::string::npos;
+        const bool list = std::string("VAKDCSRPMH").find(t) != std::string::npos;
         char idb[48];
         std::snprintf(idb, sizeof idb, "slot%p", (void*)&v);
         if (interactive && editing == &v) {
@@ -245,6 +251,8 @@ void drawPalette(float H, Asset& a) {
 
 }  // namespace
 
+void scripteditor::showProps(bool on) { propsOpen = on; }
+
 void scripteditor::open(const std::string& id) {
     assetId = id;
     scrollX = 0; scrollY = 0;
@@ -252,6 +260,7 @@ void scripteditor::open(const std::string& id) {
     editing = nullptr;
     dd = Dropdown();
     cat = 0;
+    propsOpen = false; confirmDelete = false;
 }
 
 scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dirty) {
@@ -272,7 +281,8 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
     for (float gx = std::fmod(scrollX, 32.f); gx < W - PW; gx += 32)
         for (float gy = std::fmod(scrollY, 32.f); gy < H - TOP; gy += 32)
             gfx::rect(PW + gx - 1.5f, TOP + gy - 1.5f, 3, 3, hex(0x34343A), 1.5f);
-    ui::setBlocked(dd.open);
+    const bool overProps = propsOpen && in.mx > W - 400 && in.my > TOP;
+    ui::setBlocked(dd.open || overProps);
     gfx::pushClip(PW, TOP, W - PW, H - TOP);
     for (size_t i = 0; i < a.scripts.size(); i++) {
         Script& s = a.scripts[i];
@@ -293,7 +303,7 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
     gfx::popClip();
 
     // tocar un bloque: empezar a arrastrarlo (con lo que tiene adentro), o mover la hoja
-    const bool overCanvas = in.mx > PW && in.my > TOP && !dd.open;
+    const bool overCanvas = in.mx > PW && in.my > TOP && !dd.open && !overProps;
     if (overCanvas && in.pressed[0] && !dg.on && !slotPress && !ui::anyFieldFocused()) {
         if (pressBody && pressIdx < pressBody->size()) {
             dg = Drag();
@@ -366,7 +376,7 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
     gfx::rect(0, TOP - 3, W, 3, black());
     if (ui::button(12, 11, 64, 42, "", mint(), black(), "i_back")) result = Close;
     gfx::rect(88, 9, 48, 48, hex(0x16374A), 10, 2, black());
-    gfx::art(gfx::artIndex(a.art), 92, 13, 40, 40);
+    world::drawAssetThumb(p, a, 90, 11, 44, 0x16374A);
     if (ui::textField("assetname", 146, 13, 210, 40, a.name, "Nombre")) dirty = true;
     gfx::icon("u_script", 372, 15, 36);
     gfx::text(414, 22, "Bloques de Forja", txt(), gfx::S19, true);
@@ -384,6 +394,82 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
         }
     }
     if (ui::button(W - 150, 11, 136, 44, "Probar", mint(), black(), "i_play", gfx::S16, true)) result = Play;
+    if (ui::button(W - 300, 11, 140, 44, "Recurso", propsOpen ? blue() : hex(0x16374A), Col(1, 1, 1), "i_gear", gfx::S16, true)) { propsOpen = !propsOpen; confirmDelete = false; }
+
+    // ----- ajustes del recurso: tamaño, luz, modelo 3D, animaciones, borrar -----
+    if (propsOpen) {
+        const float pw = 380, px = W - pw - 14, py = TOP + 12, ph = H - TOP - 26;
+        if (ui::hover(px, py, pw, ph)) ui::useMouse();
+        gfx::shadowRect(px, py, pw, ph, 16);
+        gfx::rect(px, py, pw, ph, sheet(), 16, 3, black());
+        gfx::rect(px + 18, py + 16, 120, 120, card(), 12);
+        world::drawAssetThumb(p, a, px + 18, py + 16, 120, 0x333336);
+        gfx::text(px + 152, py + 24, gfx::ellipsize(a.name, pw - 170, gfx::S19, true), txt(), gfx::S19, true);
+        gfx::text(px + 152, py + 54, kindName(a.kind), dim(), gfx::S16);
+        if (!a.team.empty()) gfx::text(px + 152, py + 78, a.team, dim(), gfx::S14);
+        float y = py + 156;
+        auto stepper = [&](const char* label, float& v, float step, float lo, float hi, const char* zero) {
+            gfx::text(px + 18, y + 10, label, txt(), gfx::S16);
+            if (ui::iconButton(px + pw - 170, y, 40, "m_minus", card(), false, txt())) { v = std::max(lo, v - step); dirty = true; world::markDirty(); }
+            char b[32];
+            if (v <= 0 && zero) std::snprintf(b, sizeof b, "%s", zero); else std::snprintf(b, sizeof b, "%g", v);
+            gfx::textCentered(px + pw - 95, y + 20, b, txt(), gfx::S16, true);
+            if (ui::iconButton(px + pw - 58, y, 40, "m_plus", card(), false, txt())) { v = std::min(hi, v + step); dirty = true; world::markDirty(); }
+            y += 52;
+        };
+        if (a.kind != Kind::Tile) stepper("Alto (en bloques)", a.size, 0.25f, 0.25f, 20.f, nullptr);
+        stepper("Luz alrededor", a.light, 1.f, 0.f, 16.f, "no");
+        if (a.kind != Kind::Tile) {
+            gfx::text(px + 18, y + 6, "Modelo 3D", dim(), gfx::S14);
+            gfx::text(px + 18, y + 26, a.model.empty() ? "Ninguno (usa su dibujo)" : gfx::ellipsize(files::baseName(a.model), pw - 36), txt(), gfx::S16);
+            y += 56;
+            if (ui::button(px + 18, y, a.model.empty() ? pw - 36 : 200, 40, a.model.empty() ? "Elegir modelo" : "Cambiar", blue(), Col(1, 1, 1), "i_folder", gfx::S14, true)) {
+                const std::string f = plat::pickFile("Elige tu modelo 3D", "Modelos 3D (*.glb, *.gltf, *.obj)", "*.glb;*.gltf;*.obj");
+                std::string rel, err;
+                if (!f.empty()) {
+                    if (packager::importModel(p, f, rel, err)) { a.model = rel; dirty = true; }
+                    else ui::toast(err);
+                }
+            }
+            if (!a.model.empty() && ui::button(px + 228, y, pw - 246, 40, "Quitar", card(), txt(), "", gfx::S14)) { a.model.clear(); dirty = true; }
+            y += 54;
+            if (!a.model.empty()) {
+                const model::Model& m = model::get(p.modelPath(a));
+                if (!m.ok) { gfx::text(px + 18, y, gfx::ellipsize("No se pudo leer: " + m.error, pw - 36, gfx::S14), red(), gfx::S14); y += 26; }
+                else {
+                    gfx::text(px + 18, y, std::to_string(m.tris) + " triángulos · " + std::to_string(m.anims.size()) + " animaciones", dim(), gfx::S14);
+                    y += 24;
+                    float ax = px + 18;
+                    for (const model::Anim& an : m.anims) {
+                        const float bw = gfx::textWidth(an.name, gfx::S14) + 20;
+                        if (ax + bw > px + pw - 18) { ax = px + 18; y += 34; }
+                        if (y > py + ph - 140) break;
+                        gfx::rect(ax, y, bw, 28, hex(0x9966FF), 8, 2, black());
+                        gfx::text(ax + 10, y + 5, an.name, black(), gfx::S14);
+                        ax += bw + 6;
+                    }
+                    if (!m.anims.empty()) y += 38;
+                    gfx::text(px + 18, y, "Solas en el juego: quieto, caminar, saltar, nadar", dim(), gfx::S14);
+                    gfx::text(px + 18, y + 20, "(o idle, walk, jump). Otra: bloque \"Animar\".", dim(), gfx::S14);
+                }
+            }
+        }
+        if (ui::button(px + 18, py + ph - 58, pw - 36, 42, confirmDelete ? "¿Seguro? Toca otra vez" : "Borrar este recurso", red(), black(), "i_trash", gfx::S16, true)) {
+            if (!confirmDelete) confirmDelete = true;
+            else {
+                const std::string id = a.id;
+                for (Scene& sc : p.scenes) {
+                    sc.objects.erase(std::remove_if(sc.objects.begin(), sc.objects.end(), [&](const Object& o) { return o.asset == id; }), sc.objects.end());
+                    for (auto it = sc.blocks.begin(); it != sc.blocks.end();) it = it->second == id ? sc.blocks.erase(it) : std::next(it);
+                }
+                p.assets.erase(std::remove_if(p.assets.begin(), p.assets.end(), [&](const Asset& q) { return q.id == id; }), p.assets.end());
+                world::markDirty();
+                dirty = true;
+                ui::toast("Recurso borrado");
+                return Close;
+            }
+        }
+    }
 
     // ----- lista desplegable -----
     if (dd.open) {

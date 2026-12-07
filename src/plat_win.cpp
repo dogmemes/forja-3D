@@ -6,6 +6,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <commdlg.h>
+#include <mmsystem.h>
 #include <GL/gl.h>
 #include <deque>
 #include <set>
@@ -170,9 +171,13 @@ std::string plat::documentsDir() {
     makeDirs(d);
     return d;
 }
-bool plat::openFolder(const std::string& path) { return (INT_PTR)ShellExecuteW(nullptr, L"open", wide(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32; }
+bool plat::openFolder(const std::string& path) {
+    std::wstring w = wide(path);
+    for (wchar_t& c : w) if (c == L'/') c = L'\\';
+    return (INT_PTR)ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+}
 bool plat::readFile(const std::string& path, std::string& out) {
-    HANDLE f = CreateFileW(wide(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE f = CreateFileW(wide(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER sz; GetFileSizeEx(f, &sz);
     out.resize((size_t)sz.QuadPart);
@@ -189,7 +194,12 @@ bool plat::writeFile(const std::string& path, const std::string& data) {
     CloseHandle(f);
     return ok != 0;
 }
-bool plat::makeDirs(const std::string& path) { SHCreateDirectoryExW(nullptr, wide(path).c_str(), nullptr); return exists(path); }
+bool plat::makeDirs(const std::string& path) {
+    std::wstring w = wide(path);
+    for (wchar_t& c : w) if (c == L'/') c = L'\\';
+    SHCreateDirectoryExW(nullptr, w.c_str(), nullptr);
+    return exists(path);
+}
 std::vector<std::string> plat::listDirs(const std::string& path) {
     std::vector<std::string> out;
     WIN32_FIND_DATAW fd;
@@ -229,6 +239,16 @@ std::string plat::pickFile(const char* title, const char* filterDesc, const char
     of.lpstrFile = file; of.nMaxFile = 1024; of.lpstrTitle = t.c_str();
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     return GetOpenFileNameW(&of) ? narrow(file) : std::string();
+}
+
+std::string plat::selfPath() {
+    wchar_t b[2048] = {};
+    GetModuleFileNameW(nullptr, b, 2048);
+    return narrow(b);
+}
+
+void plat::playWav(const std::string& wav) {
+    PlaySoundW((LPCWSTR)wav.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
 int main(int, char**);

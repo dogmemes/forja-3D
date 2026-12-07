@@ -11,7 +11,7 @@
 <p align="center"><img src="docs/editor-mapa.png" alt="El editor de mapas de Forja 3D" width="90%"></p>
 
 > [!NOTE]
-> Forja 3D va por la **etapa 3**: se arman mapas en 3D, se **prueban jugando** y se programan con **Bloques de Forja**, con Datos (variables) y la interfaz del juego. Tus modelos 3D llegan en la etapa 4.
+> Forja 3D **v1.0**: las 6 etapas están hechas. Mapas en 3D, Probar, Bloques de Forja, Datos, UI, **tus modelos 3D** (.glb .gltf .obj con texturas, huesos y animaciones), luces y sombras, agua, partículas, sonidos y **exportar tu juego a .exe**.
 
 ## Descargar
 En [Actions](https://github.com/dogmemes/forja-3D/actions/workflows/windows.yml), abre la última compilación con ✅ y descarga **Forja3D-Windows**. Es un solo `Forja3D.exe`, no se instala.
@@ -47,15 +47,29 @@ Toca el engranaje de cualquier recurso (héroe, slime, moneda...) y programa con
 El juego funcionando: plataformas 3D (pisa a los enemigos, junta monedas, llega a la bandera), primera persona y vista desde arriba. Flechas o WASD caminan, Espacio salta, X dispara, Esc sale.
 <p align="center"><img src="docs/jugar.png" alt="Jugando" width="45%"> <img src="docs/jugar-primera.png" alt="Primera persona" width="45%"></p>
 
+### Tus modelos 3D
+En el panel de abajo toca **Añadir**: elige un dibujo o **trae tu modelo** (.glb, .gltf, .obj). Se copia a la carpeta del proyecto con sus texturas. Si tiene animaciones, el juego usa solas las que se llamen *quieto, caminar, saltar, nadar* (o *idle, walk, jump, swim*); otras se ponen con el bloque **Animar**. En el engranaje del recurso → **Recurso** cambias el alto, la luz y el modelo. Con la herramienta elegir, **R** gira el objeto.
+<p align="center"><img src="docs/modelos.png" alt="Modelos 3D" width="90%"></p>
+<p align="center"><img src="docs/nuevo-recurso.png" alt="Nuevo recurso" width="45%"> <img src="docs/recurso.png" alt="Ajustes del recurso" width="45%"></p>
+
+### Luces, sombras y agua
+Sombras del sol de verdad, hora del día (**día, tarde, noche** con estrellas), antorchas que alumbran, agua con olas donde se nada, partículas y sonidos (moneda, salto, golpe, disparo, ganar...). En **Ajustes** de la escena.
+<p align="center"><img src="docs/noche.png" alt="De noche" width="90%"></p>
+
+### Exportar
+En el tablero, **Exportar** crea `Documentos\Forja 3D\Juegos exportados\<nombre>\<nombre>.exe`: un solo archivo con tu juego adentro (y tus modelos), que se juega sin Forja 3D. Esc pausa.
+
+En la carpeta `ejemplos` hay un robot (.glb con huesos y animaciones) y un árbol (.obj con textura) para probar.
+
 ## Etapas
 | Etapa | Qué trae |
 |---|---|
 | 1 ✅ | Pantallas como Forja 2D (proyectos, nuevo proyecto, tablero, editor), mapas de bloques en 3D, actores y objetos, deshacer, guardar |
 | 2 ✅ | **Probar**: jugar plataformas 3D, primera persona y vista desde arriba, con jugador, enemigos, monedas, vida y meta |
 | 3 ✅ | **Bloques de Forja** para programar, Datos (variables) e interfaz del juego (HUD, menús) |
-| 4 | **Tus modelos** (.glb, .gltf, .obj) con texturas y animaciones; editor de objetos y de dibujos |
-| 5 | Luces y sombras de verdad, agua, partículas, cielo, sonido |
-| 6 | Exportar tu juego a .exe, y más |
+| 4 ✅ | **Tus modelos** (.glb, .gltf, .obj) con texturas y animaciones; editor de objetos y de dibujos |
+| 5 ✅ | Luces y sombras de verdad, agua, partículas, cielo, sonido |
+| 6 ✅ | Exportar tu juego a .exe, y más |
 
 ## Compilar
 - **Windows**: `cmake -S . -B build` y `cmake --build build --config Release` (Visual Studio 2022 o más nuevo). También con MinGW.

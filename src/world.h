@@ -2,6 +2,7 @@
 // y el cielo; la cámara que orbita; y el rayo del mouse para poner y borrar bloques.
 #pragma once
 #include <string>
+#include <vector>
 #include "mathx.h"
 #include "project.h"
 
@@ -23,6 +24,8 @@ struct RayHit {
 };
 
 namespace world {
+struct Particle { V3 p; float size, r, g, b, a; };
+void setParticles(const std::vector<Particle>* list);   // las del juego (nullptr = ninguna)
 bool init();
 void markDirty(const Scene* s = nullptr);                       // los bloques cambiaron: rehacer la malla (nullptr = todas)
 // dibuja la escena en el rectángulo (x, y, w, h) de la ventana (coordenadas de arriba hacia abajo)
@@ -31,5 +34,7 @@ void draw(const Project& p, const Scene& s, const Camera& cam, int x, int y, int
 // rayo desde un punto de la pantalla dentro del rectángulo de la vista
 // dónde cruza el rayo del mouse el plano horizontal y = planeY (para pintar arrastrando en un mismo piso)
 bool rayPlane(const Camera& cam, float mx, float my, int x, int y, int w, int h, float planeY, float& outX, float& outZ);
+// la miniatura de un recurso: su modelo 3D girando, o su dibujo
+void drawAssetThumb(const Project& p, const Asset& a, float x, float y, float size, unsigned bg);
 RayHit pick(const Project& p, const Scene& s, const Camera& cam, float mx, float my, int x, int y, int w, int h, bool objects);
 }

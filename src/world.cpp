@@ -89,6 +89,8 @@ const int SM = 2048;
 struct Mesh { GLuint vao = 0, vbo = 0, wvao = 0, wvbo = 0; size_t count = 0, wcount = 0, blocks = (size_t)-1; bool dirty = true; };
 std::map<const Scene*, Mesh> meshes;
 const std::vector<world::Particle>* particles = nullptr;
+bool boxOn = false, boxErase = false;
+Cell boxA, boxB;
 
 GLuint sh(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
@@ -239,6 +241,8 @@ void drawModels(const std::vector<model::Batch>& batches) {
 }
 }  // namespace
 
+void world::setBoxPreview(bool on, Cell a, Cell b, bool erase) { boxOn = on; boxA = a; boxB = b; boxErase = erase; }
+
 void world::setParticles(const std::vector<Particle>* list) { particles = list; }
 
 bool world::init() {
@@ -303,6 +307,13 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
                  const RayHit* hover, const std::string& placingAsset, bool showGrid, int selectedObject) {
     if (w <= 0 || h <= 0) return;
     gfx::flush();
+    {   // de la interfaz (con su escala) a pixeles de verdad
+        const float k = gfx::scale();
+        const int x1 = (int)std::lround((x + w) * k), y1 = (int)std::lround((y + h) * k);
+        x = (int)std::lround(x * k); y = (int)std::lround(y * k); w = x1 - x; h = y1 - y;
+        winH = gfx::pixelH();
+        if (w <= 0 || h <= 0) return;
+    }
     Mesh& mesh = meshes[&s];
     if (mesh.dirty || mesh.blocks != s.blocks.size()) buildMesh(p, s, mesh);
     const Light L = lightFor(s);
@@ -326,7 +337,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
             t = now;
         }
         const float k = ((int)i == selectedObject ? 1.25f : 1.f) * o.bright;
-        model::build(m, anim, t, o.pos, o.rotY, o.size > 0 ? o.size : a->size, k, batches);
+        model::build(m, anim, t, o.pos, o.rotY, (o.size > 0 ? o.size : a->size) * o.scale, k, batches);
     }
 
     // luces de las antorchas
@@ -477,7 +488,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
             if (!a || a->kind == Kind::Deco || (isModel[i] && shadows)) continue;
             const float gy = groundUnder(s, o.pos.x, o.pos.y + 0.5f, o.pos.z) + 0.01f;
             if (gy < -999) continue;
-            const float r = 0.42f * (o.size > 0 ? o.size : a->size) * std::max(0.35f, 1.f - (o.pos.y - gy) * 0.12f);
+            const float r = 0.42f * (o.size > 0 ? o.size : a->size) * o.scale * std::max(0.35f, 1.f - (o.pos.y - gy) * 0.12f);
             const Col c = (int)i == selectedObject ? Col(0.1f, 0.65f, 1.f, 1) : Col(1, 1, 1, 1);
             const V3 c0(o.pos.x - r, gy, o.pos.z - r), c1(o.pos.x + r, gy, o.pos.z + r);
             q.push_back({c0.x, gy, c0.z, 0, 1, 0, 0, 0, c.r, c.g, c.b, 1}); q.push_back({c1.x, gy, c0.z, 0, 1, 0, 1, 0, c.r, c.g, c.b, 1});
@@ -505,7 +516,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
             if (!a || isModel[i]) continue;
             float u0, v0, u1, v1;
             artUV(o.art.empty() ? a->art : o.art, u0, v0, u1, v1);
-            const float sz = o.size > 0 ? o.size : a->size;
+            const float sz = (o.size > 0 ? o.size : a->size) * o.scale;
             const float hw = sz * 0.5f, hh = sz;
             const V3 b = o.pos;
             const V3 A = b - right * hw, B = b + right * hw, C = B + up * hh, D = A + up * hh;
@@ -542,6 +553,21 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         }
     }
 
+    // la caja de "Rellenar" mientras se arrastra
+    if (boxOn) {
+        glUniform1i(uLit, 0);
+        glBindTexture(GL_TEXTURE_2D, whiteTex);
+        const float x0 = (float)std::min(boxA.x, boxB.x) - 0.01f, x1 = (float)std::max(boxA.x, boxB.x) + 1.01f;
+        const float y0 = (float)std::min(boxA.y, boxB.y) - 0.01f, y1 = (float)std::max(boxA.y, boxB.y) + 1.01f;
+        const float z0 = (float)std::min(boxA.z, boxB.z) - 0.01f, z1 = (float)std::max(boxA.z, boxB.z) + 1.01f;
+        std::vector<V> q;
+        cube(q, x0, y0, z0, x1 - x0, y1 - y0, z1 - z0, "", 63, 0.28f, false);
+        for (V& v : q) { v.u = v.v = 0.5f; if (boxErase) { v.r = 1; v.g = 0.3f; v.b = 0.35f; } else { v.r = 0.25f; v.g = 0.7f; v.b = 1; } }
+        glDepthMask(GL_FALSE);
+        drawStream(q, GL_TRIANGLES);
+        glDepthMask(GL_TRUE);
+    }
+
     // el agua (transparente, con olitas)
     if (mesh.wcount) {
         glUniform1i(uLit, 1);
@@ -576,9 +602,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
-    int vw, vh;
-    vw = gfx::viewW(); vh = gfx::viewH();
-    glViewport(0, 0, vw, vh);
+    glViewport(0, 0, gfx::pixelW(), gfx::pixelH());
 }
 
 void world::drawAssetThumb(const Project& p, const Asset& a, float x, float y, float size, unsigned bg) {
@@ -614,7 +638,7 @@ RayHit world::pick(const Project& p, const Scene& s, const Camera& cam, float mx
         for (size_t i = 0; i < s.objects.size(); i++) {
             const Object& ob = s.objects[i];
             const Asset* as = p.asset(ob.asset);
-            const float hs = as ? as->size * 0.4f : 0.4f, hh = as ? as->size : 1.f;
+            const float hs = (as ? as->size * 0.4f : 0.4f) * ob.scale, hh = (as ? as->size : 1.f) * ob.scale;
             const V3 lo(ob.pos.x - hs, ob.pos.y, ob.pos.z - hs), hi(ob.pos.x + hs, ob.pos.y + hh, ob.pos.z + hs);
             float t0 = 0, t1 = 1e9f;
             bool miss = false;

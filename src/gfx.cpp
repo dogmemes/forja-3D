@@ -53,7 +53,9 @@ GLuint prog = 0, vao = 0, vbo = 0, whiteTex = 0, iconTex = 0, artTex = 0, logoTe
 GLint uView = -1;
 GLuint boundTex = 0;
 std::vector<Vtx> verts;
-int vw = 1280, vh = 720;
+int vw = 1280, vh = 720;   // tamaño de la interfaz (ya dividido por la escala)
+int pw = 1280, ph = 720;   // pixeles de verdad
+float uiScale = 1.f;
 struct Clip { int x, y, w, h; };
 std::vector<Clip> clips;
 
@@ -167,8 +169,10 @@ bool gfx::init() {
     return true;
 }
 
-void gfx::begin(int w, int h) {
-    vw = w; vh = h;
+void gfx::begin(int w, int h, float scale) {
+    uiScale = scale > 0.3f ? scale : 1.f;
+    pw = w; ph = h;
+    vw = (int)std::lround(w / uiScale); vh = (int)std::lround(h / uiScale);
     glViewport(0, 0, w, h);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -196,6 +200,9 @@ void gfx::flush() {
 void gfx::end() { flush(); glDisable(GL_SCISSOR_TEST); }
 int gfx::viewW() { return vw; }
 int gfx::viewH() { return vh; }
+int gfx::pixelW() { return pw; }
+int gfx::pixelH() { return ph; }
+float gfx::scale() { return uiScale; }
 
 void gfx::rect(float x, float y, float w, float h, Col fill, float radius, float border, Col bc) {
     if (w <= 0 || h <= 0) return;
@@ -305,7 +312,7 @@ void gfx::pushClip(float x, float y, float w, float h) {
     }
     clips.push_back(c);
     glEnable(GL_SCISSOR_TEST);
-    glScissor(c.x, vh - c.y - c.h, c.w, c.h);
+    glScissor((int)std::floor(c.x * uiScale), (int)std::floor(ph - (c.y + c.h) * uiScale), (int)std::ceil(c.w * uiScale), (int)std::ceil(c.h * uiScale));
 }
 
 void gfx::popClip() {
@@ -313,5 +320,5 @@ void gfx::popClip() {
     if (!clips.empty()) clips.pop_back();
     if (clips.empty()) { glDisable(GL_SCISSOR_TEST); return; }
     const Clip& c = clips.back();
-    glScissor(c.x, vh - c.y - c.h, c.w, c.h);
+    glScissor((int)std::floor(c.x * uiScale), (int)std::floor(ph - (c.y + c.h) * uiScale), (int)std::ceil(c.w * uiScale), (int)std::ceil(c.h * uiScale));
 }

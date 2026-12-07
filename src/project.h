@@ -46,12 +46,19 @@ struct Object {
     std::string id, asset;
     V3 pos;                            // los pies (centro abajo)
     float rotY = 0;
+    float scale = 1;                   // más grande o más chico que su recurso
     // solo mientras se juega (no se guarda)
     std::string art;                   // dibujo cambiado con "Cambiar dibujo"
     float size = 0;                    // 0 = el del recurso
     float bright = 1;
     int anim = -2;                     // animación del modelo (-2 = la de quieto, -1 = ninguna)
     float animTime = 0;
+};
+
+// Ajustes del juego (en el tablero): cómo se mueve el jugador y la cámara
+struct GameCfg {
+    float speed = 5.5f, jump = 13.5f, gravity = 32.f, camDist = 12.f;
+    bool help = true;                  // mostrar la ayuda de teclas abajo
 };
 
 // Datos: las variables del juego (monedas, vidas...)
@@ -76,6 +83,7 @@ struct Project {
     std::string startScene;
     std::vector<Var> vars;
     std::vector<HudItem> hud;
+    GameCfg cfg;
     long long updated = 0;
 
     const Asset* asset(const std::string& id) const;

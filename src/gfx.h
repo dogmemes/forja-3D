@@ -19,7 +19,7 @@ namespace gfx {
 enum FontSize { S14 = 0, S16, S19, S24, S32 };
 
 bool init();
-void begin(int w, int h);
+void begin(int w, int h, float scale = 1.f);   // scale: tamaño de la interfaz (1 = 100 %)
 void flush();
 void end();
 
@@ -51,4 +51,7 @@ void popClip();
 
 int viewW();
 int viewH();
+int pixelW();
+int pixelH();
+float scale();
 }

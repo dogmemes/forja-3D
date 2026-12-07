@@ -1,4 +1,4 @@
-Forja 3D - editor de juegos 3D (versión 1.0)
+Forja 3D - editor de juegos 3D (versión 1.1)
 
 Abre Forja3D.exe. Tus juegos se guardan en Documentos\Forja 3D, cada uno en su carpeta.
 
@@ -30,3 +30,11 @@ Exportar: en el tablero, botón Exportar. El juego queda en
 Documentos\Forja 3D\Juegos exportados\<nombre>\<nombre>.exe (un solo archivo).
 
 En la carpeta "ejemplos" hay un robot y un árbol para probar.
+
+Novedades 1.1:
+- Herramientas Rellenar (rectángulo; Shift borra) y Gotero.
+- Elegir un objeto: panel para moverlo, girarlo, cambiar tamaño, duplicar o borrar. Ctrl+C / Ctrl+V / Ctrl+D.
+- Engranaje de cada escena: cambiar nombre, mapa inicial, duplicar, borrar.
+- Tablero > Ajustes: velocidad, salto, gravedad, cámara del juego.
+- Proyectos > Apariencia: tamaño de la interfaz. Créditos.
+- Puerta (va a la escena siguiente), resorte y pinchos. Bloques nuevos.

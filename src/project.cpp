@@ -126,6 +126,9 @@ Json Project::toJson() const {
     Json hs = Json::array();
     for (const HudItem& h : hud) { Json o = Json::object(); o["art"] = h.art; o["text"] = h.text; o["x"] = h.fx; o["y"] = h.fy; hs.push(o); }
     j["hud"] = hs;
+    Json g = Json::object();
+    g["speed"] = cfg.speed; g["jump"] = cfg.jump; g["gravity"] = cfg.gravity; g["cam"] = cfg.camDist; g["help"] = cfg.help;
+    j["juego"] = g;
     Json ss = Json::array();
     for (const Scene& s : scenes) {
         Json o = Json::object();
@@ -147,6 +150,7 @@ Json Project::toJson() const {
         for (const Object& ob : s.objects) {
             Json q = Json::object();
             q["id"] = ob.id; q["asset"] = ob.asset; q["x"] = ob.pos.x; q["y"] = ob.pos.y; q["z"] = ob.pos.z; q["rot"] = ob.rotY;
+            if (ob.scale != 1) q["scale"] = ob.scale;
             obs.push(q);
         }
         o["objects"] = obs;
@@ -181,7 +185,12 @@ Project Project::fromJson(const Json& j) {
         Project t;
         defaultAssets(t);
         for (const Asset& a : t.assets)
-            if ((a.id == "agua" || a.id == "arena" || a.id == "piedra" || a.id == "antorcha") && !p.asset(a.id)) p.assets.push_back(a);
+            if ((a.id == "agua" || a.id == "arena" || a.id == "piedra" || a.id == "antorcha" || a.id == "puerta" || a.id == "resorte" || a.id == "pinchos") && !p.asset(a.id)) p.assets.push_back(a);
+    }
+    {
+        const Json& g = j["juego"];
+        p.cfg.speed = (float)g["speed"].num(5.5); p.cfg.jump = (float)g["jump"].num(13.5); p.cfg.gravity = (float)g["gravity"].num(32);
+        p.cfg.camDist = (float)g["cam"].num(12); p.cfg.help = g["help"].boolean(true);
     }
     if (!j.has("vars")) defaultData(p);   // proyectos de antes de la etapa 3
     else {
@@ -209,6 +218,7 @@ Project Project::fromJson(const Json& j) {
             Object ob;
             ob.id = q["id"].str(newId()); ob.asset = q["asset"].str();
             ob.pos = V3((float)q["x"].num(), (float)q["y"].num(), (float)q["z"].num()); ob.rotY = (float)q["rot"].num();
+            ob.scale = (float)q["scale"].num(1);
             s.objects.push_back(ob);
         }
         p.scenes.push_back(s);
@@ -241,6 +251,9 @@ static void defaultAssets(Project& p) {
     add("piedra", "Piedra", Kind::Tile, "piedra");
     add("antorcha", "Antorcha", Kind::Deco, "antorcha");
     p.assets.back().light = 6;
+    add("puerta", "Puerta", Kind::Prop, "puerta", "", 1.6f);
+    add("resorte", "Resorte", Kind::Prop, "resorte");
+    add("pinchos", "Pinchos", Kind::Prop, "pinchos");
 }
 
 static void obj(Scene& s, const char* asset, float x, float y, float z) {
@@ -307,6 +320,7 @@ Project makeTemplate(const std::string& templateId, const std::string& version, 
             for (int i = 0; i < 4; i++) obj(s, "moneda", 8.f + i, 4, 0);
             for (int i = 0; i < 4; i++) obj(s, "moneda", 19.f + i, 5, 0);
             obj(s, "corazon", 31, 3, 0); obj(s, "bandera", 37, 1, 0);
+            obj(s, "resorte", 29, 1, 0); obj(s, "pinchos", 34, 1, -1); obj(s, "pinchos", 34, 1, 1);
             obj(s, "arbusto", 4, 1, 2); obj(s, "arbusto", 17, 1, -2); obj(s, "arbusto", 33, 1, 2);
             obj(s, "nube", 6, 8, -4); obj(s, "nube", 18, 9, -5); obj(s, "nube", 30, 8, -4);
         } else obj(s, "heroe", 1, 1, 0);

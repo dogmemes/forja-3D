@@ -22,6 +22,24 @@ using namespace theme;
 namespace {
 
 enum class Screen { Hub, Board, Map, Script, Play };
+int hubPage = 0;                       // 0 proyectos, 1 apariencia, 2 créditos
+// ajustes de Forja 3D (Documentos/Forja 3D/ajustes.json)
+float uiScaleVal = 1.f;
+bool invertOrbit = false;
+void loadSettings() {
+    std::string t;
+    if (!plat::readFile(plat::documentsDir() + "/ajustes.json", t)) return;
+    bool ok = false;
+    Json j = Json::parse(t, &ok);
+    if (!ok) return;
+    uiScaleVal = std::clamp((float)j["escala"].num(1), 0.75f, 1.6f);
+    invertOrbit = j["invertir"].boolean(false);
+}
+void saveSettings() {
+    Json j = Json::object();
+    j["escala"] = uiScaleVal; j["invertir"] = invertOrbit;
+    plat::writeFile(plat::documentsDir() + "/ajustes.json", j.dump(1));
+}
 Screen playBack = Screen::Hub;     // a dónde se vuelve al salir de Probar
 Screen screen = Screen::Hub;
 
@@ -53,7 +71,11 @@ std::vector<Project> tplPreviews;      // una por plantilla (versión con ejempl
 Camera cam;
 Kind panelKind = Kind::Tile;
 std::string selAsset = "pasto";
-enum class Tool { Paint, Hand, Eraser, Select } tool = Tool::Paint;
+enum class Tool { Paint, Hand, Eraser, Select, Fill, Pick } tool = Tool::Paint;
+bool filling = false, fillErase = false;
+Cell fillA, fillB;
+Object clipObj;
+bool hasClip = false;
 RayHit hoverHit;
 bool painting = false;
 Cell lastPainted{9999, 9999, 9999};
@@ -256,19 +278,55 @@ void drawHub(float W, float H) {
     float ny = 100;
     const struct { const char* icon; const char* label; } nav[] = {{"i_folder", "Proyectos"}, {"i_brush", "Apariencia"}, {"i_star", "Créditos"}};
     for (int i = 0; i < 3; i++) {
-        const bool on = i == 0;
+        const bool on = i == hubPage;
         const bool over = ui::hover(12, ny, SW - 27, 44);
         if (on || over) gfx::rect(12, ny, SW - 27, 44, card(), 12, on ? 2.f : 0.f, black());
         if (on) gfx::rect(14, ny + 8, 4, 28, blue(), 2);
         gfx::icon(nav[i].icon, 28, ny + 10, 24);
         gfx::text(62, ny + 12, nav[i].label, on || over ? txt() : dim(), gfx::S16);
-        if (ui::clicked(12, ny, SW - 27, 44) && i > 0) ui::toast(i == 1 ? "La apariencia llega pronto (como en Forja 2D)" : "Forja 3D · hecho por alias");
+        if (ui::clicked(12, ny, SW - 27, 44)) hubPage = i;
         ny += 50;
     }
-    gfx::text(20, H - 34, "Forja 3D · v1.0", dim(), gfx::S14);
+    gfx::text(20, H - 34, "Forja 3D · v1.1", dim(), gfx::S14);
 
     // contenido
     const float X = SW + 28, CW = W - X - 28;
+    if (hubPage == 1) {
+        gfx::text(X, 22, "Apariencia", txt(), gfx::S32, true);
+        gfx::rect(X, 84, std::min(CW, 760.f), 190, sheet(), 16, 2.5f, black());
+        gfx::text(X + 22, 102, "Tamaño de la interfaz", txt(), gfx::S19, true);
+        gfx::text(X + 22, 132, "Si se ve muy chico o muy grande. Todo se acomoda solo.", dim(), gfx::S14);
+        const float sizes[] = {0.85f, 1.f, 1.15f, 1.3f, 1.5f};
+        for (int i = 0; i < 5; i++) {
+            const bool on = std::fabs(uiScaleVal - sizes[i]) < 0.01f;
+            const std::string l = std::to_string((int)std::lround(sizes[i] * 100)) + " %";
+            if (ui::button(X + 22 + i * 132, 170, 120, 54, l, on ? blue() : card(), on ? Col(1, 1, 1) : txt(), "", gfx::S19, true)) {
+                uiScaleVal = sizes[i]; saveSettings();
+            }
+        }
+        gfx::rect(X, 294, std::min(CW, 760.f), 130, sheet(), 16, 2.5f, black());
+        gfx::text(X + 22, 312, "Cámara del editor", txt(), gfx::S19, true);
+        gfx::text(X + 22, 342, "Girar al revés con el clic derecho", dim(), gfx::S14);
+        if (ui::button(X + 22, 366, 170, 44, invertOrbit ? "Al revés" : "Normal", invertOrbit ? blue() : card(), invertOrbit ? Col(1, 1, 1) : txt(), "", gfx::S16, true)) {
+            invertOrbit = !invertOrbit; saveSettings();
+        }
+        return;
+    }
+    if (hubPage == 2) {
+        gfx::text(X, 22, "Créditos", txt(), gfx::S32, true);
+        const float cw = std::min(CW, 760.f);
+        gfx::rect(X, 84, cw, 400, sheet(), 16, 2.5f, black());
+        gfx::logo(X + 26, 110, 110);
+        gfx::text(X + 160, 120, "Forja 3D 1.1", txt(), gfx::S32, true);
+        gfx::text(X + 160, 166, "Hecho por alias", mint(), gfx::S19, true);
+        const char* lines[] = {"El hermano en 3D de Forja 2D.",
+                               "Todo el código es propio: C++ y OpenGL, sin motores ni librerías de otros.",
+                               "Modelos .glb, .gltf y .obj, imágenes PNG y JPG: lectores hechos a mano.",
+                               "Letra: Roboto (licencia OFL). Íconos y estilo: Forja 2D."};
+        for (int i = 0; i < 4; i++) gfx::text(X + 26, 250 + i * 34, lines[i], i == 0 ? txt() : dim(), gfx::S16);
+        if (ui::button(X + 26, 410, 220, 48, "Ver en GitHub", blue(), Col(1, 1, 1), "", gfx::S16, true)) plat::openFolder("https://github.com/dogmemes/forja-3D");
+        return;
+    }
     gfx::text(X, 22, "Proyectos", txt(), gfx::S32, true);
     if (ui::button(X + CW - 210, 22, 210, 44, "+ Nuevo proyecto", blue(), Col(1, 1, 1), "", gfx::S16, true)) {
         newOpen = true; newTpl = 0; newVer = 0; newName = "Mi juego " + std::to_string(hubProjects.size() + 1);
@@ -455,6 +513,92 @@ void drawNewProject(float W, float H) {
 // ======================================================================
 //                              TABLERO
 // ======================================================================
+// menú de una escena (el engranaje de la tarjeta) y los ajustes del juego
+int sceneMenu = -1;
+float sceneMenuX = 0, sceneMenuY = 0;
+bool sceneRename = false, gameCfgOpen = false;
+
+void drawSceneMenu(float W, float H) {
+    if (sceneMenu < 0 || sceneMenu >= (int)cur.scenes.size()) { sceneMenu = -1; return; }
+    Scene& sc = cur.scenes[sceneMenu];
+    const float w = 250, h = sceneRename ? 120 : 236;
+    const float x = std::min(sceneMenuX, W - w - 10), y = std::min(sceneMenuY, H - h - 10);
+    ui::useMouse();
+    gfx::shadowRect(x, y, w, h, 14);
+    gfx::rect(x, y, w, h, sheet(), 14, 2.5f, black());
+    if (sceneRename) {
+        gfx::text(x + 14, y + 12, "Nombre de la escena", dim(), gfx::S14);
+        if (ui::textField("scenerename", x + 14, y + 34, w - 28, 40, sc.name, "Nivel")) dirtyProject = true;
+        if (ui::button(x + 14, y + 80, w - 28, 32, "Listo", mint(), black(), "", gfx::S14, true) || ui::input().keyPressed == plat::KEY_ENTER) { sceneMenu = -1; save(); }
+    } else {
+        struct It { const char* icon; const char* label; int id; };
+        const It items[] = {{"i_pencil", "Cambiar nombre", 0}, {"i_star", "Mapa inicial", 1}, {"i_copy", "Duplicar", 2}, {"i_trash", "Borrar", 3}};
+        for (int k = 0; k < 4; k++) {
+            const float iy = y + 8 + k * 55;
+            const bool over = ui::hover(x + 6, iy, w - 12, 50);
+            if (over) gfx::rect(x + 6, iy, w - 12, 50, card(), 10);
+            gfx::icon(items[k].icon, x + 18, iy + 13, 24);
+            gfx::text(x + 54, iy + 15, items[k].label, k == 3 ? red() : txt(), gfx::S16);
+            if (!ui::clicked(x + 6, iy, w - 12, 50)) continue;
+            if (k == 0) { sceneRename = true; ui::focusField("scenerename"); }
+            if (k == 1) { cur.startScene = sc.id; dirtyProject = true; sceneMenu = -1; ui::toast("\"" + sc.name + "\" es ahora el mapa inicial"); save(); }
+            if (k == 2) {
+                Scene c = sc;
+                c.id = newId(); c.name = sc.name + " (copia)";
+                for (Object& o : c.objects) o.id = newId();
+                cur.scenes.insert(cur.scenes.begin() + sceneMenu + 1, c);
+                sceneMenu = -1; save();
+            }
+            if (k == 3) {
+                if (cur.scenes.size() <= 1) { ui::toast("El juego necesita al menos una escena"); sceneMenu = -1; }
+                else {
+                    const std::string id = sc.id, name = sc.name;
+                    sceneMenu = -1;
+                    ask("¿Borrar \"" + name + "\"?", "Se borra la escena con sus bloques y objetos.", "Borrar", [id] {
+                        cur.scenes.erase(std::remove_if(cur.scenes.begin(), cur.scenes.end(), [&](const Scene& q) { return q.id == id; }), cur.scenes.end());
+                        if (cur.startScene == id) cur.startScene = cur.scenes[0].id;
+                        world::markDirty();
+                        save();
+                    });
+                }
+            }
+            break;
+        }
+    }
+    if (sceneMenu >= 0 && ui::input().pressed[0] && !ui::hover(x, y, w, h)) sceneMenu = -1;
+}
+
+void drawGameCfg(float W, float H) {
+    if (!gameCfgOpen) return;
+    ui::useMouse();
+    gfx::rect(0, 0, W, H, Col(0, 0, 0, 0.6f));
+    const float w = 560, h = 560, x = (W - w) * 0.5f, y = std::max(10.f, (H - h) * 0.5f);
+    gfx::shadowRect(x, y, w, h, 20);
+    gfx::rect(x, y, w, h, sheet(), 20, 3, black());
+    gfx::icon("i_gear", x + 20, y + 18, 30);
+    gfx::text(x + 60, y + 20, "Ajustes del juego", txt(), gfx::S24, true);
+    gfx::text(x + 24, y + 70, "Nombre del juego", dim(), gfx::S14);
+    if (ui::textField("gamename", x + 24, y + 90, w - 48, 42, cur.name, "Mi juego")) dirtyProject = true;
+    float ry = y + 150;
+    auto row = [&](const char* label, const char* hint, float& v, float step, float lo, float hi) {
+        gfx::text(x + 24, ry + 2, label, txt(), gfx::S16, true);
+        gfx::text(x + 24, ry + 24, hint, dim(), gfx::S14);
+        if (ui::iconButton(x + w - 200, ry, 44, "m_minus", card(), false, txt())) { v = std::max(lo, v - step); dirtyProject = true; }
+        char b[32]; std::snprintf(b, sizeof b, "%g", std::round(v * 10) / 10);
+        gfx::textCentered(x + w - 120, ry + 22, b, txt(), gfx::S19, true);
+        if (ui::iconButton(x + w - 68, ry, 44, "m_plus", card(), false, txt())) { v = std::min(hi, v + step); dirtyProject = true; }
+        ry += 64;
+    };
+    row("Velocidad del jugador", "Bloques por segundo", cur.cfg.speed, 0.5f, 1.f, 20.f);
+    row("Fuerza del salto", "Más alto = salta más", cur.cfg.jump, 0.5f, 4.f, 30.f);
+    row("Gravedad", "Más alto = cae más rápido", cur.cfg.gravity, 2.f, 4.f, 80.f);
+    row("Distancia de la cámara", "En plataformas y vista desde arriba", cur.cfg.camDist, 1.f, 4.f, 40.f);
+    gfx::text(x + 24, ry + 10, "Mostrar la ayuda de teclas al empezar", txt(), gfx::S16, true);
+    if (ui::button(x + w - 200, ry, 176, 40, cur.cfg.help ? "Sí" : "No", cur.cfg.help ? mint() : card(), cur.cfg.help ? black() : txt(), "", gfx::S16, true)) { cur.cfg.help = !cur.cfg.help; dirtyProject = true; }
+    if (ui::button(x + 24, y + h - 64, 180, 46, "Como estaba", card(), txt(), "i_undo", gfx::S16)) { cur.cfg = GameCfg(); dirtyProject = true; }
+    if (ui::button(x + w - 204, y + h - 64, 180, 46, "Listo", mint(), black(), "i_check", gfx::S16, true)) { gameCfgOpen = false; save(); }
+}
+
 void drawBoard(float W, float H) {
     gfx::rect(0, 0, W, H, black());
     if (backButton(12, 12)) { if (dirtyProject) save(); screen = Screen::Hub; hubLoaded = false; return; }
@@ -490,13 +634,13 @@ void drawBoard(float W, float H) {
         }
         gfx::rect(x, y, cw, ch, Col(0, 0, 0, 0), 14, 3, ui::hover(x, y, cw, ch) ? blue() : black());
         if (ui::iconButton(x + cw - 44, y + ch - 44, 36, "i_gear", Col(1, 1, 1, 0.85f))) {
-            cur.startScene = s.id; dirtyProject = true; ui::toast("\"" + s.name + "\" es ahora el mapa inicial");
+            sceneMenu = (int)i; sceneMenuX = x + cw - 44; sceneMenuY = y + ch - 4; sceneRename = false;
         }
         if (!ui::mouseUsed() && ui::clicked(x, y, cw, ch)) { openScene(s.id); return; }
         x += cw + 36;
     }
     // botones del costado y de abajo, como en Forja 2D
-    if (ui::sideButton(W - 74, H * 0.4f - 64, 60, 60, "i_gear", "Ajustes")) ui::toast("Ajustes del juego: pronto");
+    if (ui::sideButton(W - 74, H * 0.4f - 64, 60, 60, "i_gear", "Ajustes")) gameCfgOpen = true;
     if (ui::sideButton(W - 74, H * 0.4f + 4, 60, 60, "i_play", "Probar")) { startPlay(cur.startScene); return; }
     if (ui::sideButton(W - 74, H * 0.4f + 72, 60, 60, "i_box", "Exportar")) {
         ask("¿Exportar \"" + cur.name + "\"?", "Se crea un .exe que se juega solo, sin Forja 3D.", "Exportar", [] {
@@ -673,6 +817,20 @@ void drawMap(float W, float H) {
         if (in.ctrl && in.keyPressed == 'Z') undo();
         if (in.ctrl && in.keyPressed == 'Y') redo();
         if (in.ctrl && in.keyPressed == 'S') save();
+        // copiar, pegar y duplicar objetos
+        const bool hasSel = selectedObject >= 0 && selectedObject < (int)s.objects.size();
+        if (in.ctrl && in.keyPressed == 'C' && hasSel) { clipObj = s.objects[selectedObject]; hasClip = true; ui::toast("Copiado"); }
+        if (in.ctrl && (in.keyPressed == 'V' || in.keyPressed == 'D') && (in.keyPressed == 'V' ? hasClip : hasSel)) {
+            Object o = in.keyPressed == 'V' ? clipObj : s.objects[selectedObject];
+            o.id = newId();
+            if (in.keyPressed == 'V' && hoverHit.hit) o.pos = V3(hoverHit.place.x + 0.5f, (float)hoverHit.place.y, hoverHit.place.z + 0.5f);
+            else o.pos.x += 1;
+            pushUndo();
+            s.objects.push_back(o);
+            selectedObject = (int)s.objects.size() - 1;
+            tool = Tool::Select;
+            dirtyProject = true;
+        }
         // R: girar el objeto elegido (para tus modelos)
         if ((in.keyPressed == 'R' || in.chars == "r" || in.chars == "R") && !in.ctrl && selectedObject >= 0 && selectedObject < (int)s.objects.size()) {
             pushUndo(); s.objects[selectedObject].rotY += 3.14159265f * 0.5f; dirtyProject = true;
@@ -692,13 +850,15 @@ void drawMap(float W, float H) {
     }
 
     // ----- el 3D -----
-    const bool overView = ui::hover(vx, vy, vw - 86, vh) && !settingsOpen && !dataOpen && !hudOpen;
+    const bool inspOpen = tool == Tool::Select && selectedObject >= 0 && selectedObject < (int)s.objects.size();
+    const float inspX = 10, inspY = topH + 10, inspW = 300, inspH = 372;
+    const bool overView = ui::hover(vx, vy, vw - 86, vh) && !settingsOpen && !dataOpen && !hudOpen && !(inspOpen && ui::hover(inspX, inspY, inspW, inspH)) && !filling;
     hoverHit = RayHit();
     if (overView && !orbiting && !panning) {
-        const bool wantObjects = tool == Tool::Eraser || tool == Tool::Select;
+        const bool wantObjects = tool == Tool::Eraser || tool == Tool::Select || tool == Tool::Pick;
         hoverHit = world::pick(cur, s, cam, in.mx, in.my, (int)vx, (int)vy, (int)vw, (int)vh, wantObjects);
     }
-    std::string placing = tool == Tool::Eraser ? "#borrar" : (tool == Tool::Paint ? selAsset : "");
+    std::string placing = tool == Tool::Eraser ? "#borrar" : ((tool == Tool::Paint || (tool == Tool::Fill && !filling)) ? selAsset : "");
     world::draw(cur, s, cam, (int)vx, (int)vy, (int)vw, (int)vh, gfx::viewH(), overView ? &hoverHit : nullptr, placing, true, selectedObject);
 
     // ----- mouse en la vista: pintar, borrar, elegir, girar y mover la cámara -----
@@ -719,6 +879,46 @@ void drawMap(float W, float H) {
             lastPainted = tool == Tool::Eraser ? hoverHit.cell : hoverHit.place;
         }
         if (in.pressed[0] && tool == Tool::Select) selectedObject = hoverHit.objectIndex;
+        if (in.pressed[0] && tool == Tool::Fill && hoverHit.hit) {
+            const Asset* a = cur.asset(selAsset);
+            fillErase = in.shift;
+            if (!fillErase && !(a && a->kind == Kind::Tile)) ui::toast("Rellenar usa un Tile: elige uno abajo");
+            else if (!fillErase || !hoverHit.ground) {
+                filling = true;
+                fillA = fillErase ? hoverHit.cell : hoverHit.place;
+                fillB = fillA;
+                lockY = fillA.y;
+            }
+        }
+        if (in.pressed[0] && tool == Tool::Pick && hoverHit.hit) {
+            // gotero: toma lo que tocas para seguir pintando con eso
+            std::string id;
+            if (hoverHit.objectIndex >= 0) id = s.objects[hoverHit.objectIndex].asset;
+            else if (!hoverHit.ground && s.blocks.count(hoverHit.cell)) id = s.blocks[hoverHit.cell];
+            if (const Asset* a = cur.asset(id)) { selAsset = id; panelKind = a->kind; tool = Tool::Paint; ui::toast("Elegido: " + a->name); }
+        }
+    }
+    if (filling) {
+        float px, pz;
+        if (world::rayPlane(cam, in.mx, in.my, (int)vx, (int)vy, (int)vw, (int)vh, fillErase ? lockY + 1.f : (float)lockY, px, pz)) {
+            fillB = {std::clamp((int)std::floor(px), fillA.x - 63, fillA.x + 63), lockY, std::clamp((int)std::floor(pz), fillA.z - 63, fillA.z + 63)};
+        }
+        world::setBoxPreview(true, fillA, fillB, fillErase);
+        if (!in.down[0]) {
+            filling = false;
+            world::setBoxPreview(false);
+            pushUndo();
+            int n = 0;
+            for (int x = std::min(fillA.x, fillB.x); x <= std::max(fillA.x, fillB.x); x++)
+                for (int z = std::min(fillA.z, fillB.z); z <= std::max(fillA.z, fillB.z); z++) {
+                    const Cell c{x, lockY, z};
+                    if (fillErase) n += (int)s.blocks.erase(c);
+                    else { s.blocks[c] = selAsset; n++; }
+                }
+            world::markDirty(&s);
+            dirtyProject = true;
+            ui::toast(std::to_string(n) + (fillErase ? " bloques borrados" : " bloques puestos"));
+        }
     }
     if (painting) {
         if (!in.down[0]) { painting = false; strokeUndo = false; }
@@ -742,8 +942,9 @@ void drawMap(float W, float H) {
     if (orbiting) {
         if (!(in.down[1] || (in.down[0] && tool == Tool::Hand))) orbiting = false;
         else {
-            cam.yaw -= (in.mx - orbitX) * 0.008f;
-            cam.pitch = std::clamp(cam.pitch + (in.my - orbitY) * 0.006f, 0.08f, 1.45f);
+            const float inv = invertOrbit ? -1.f : 1.f;
+            cam.yaw -= (in.mx - orbitX) * 0.008f * inv;
+            cam.pitch = std::clamp(cam.pitch + (in.my - orbitY) * 0.006f * inv, 0.08f, 1.45f);
             orbitX = in.mx; orbitY = in.my;
         }
     }
@@ -769,17 +970,19 @@ void drawMap(float W, float H) {
     gfx::text(W - 420, 24, "Clic derecho: girar · Rueda: acercar · WASD: mover", Col(1, 1, 1, 0.55f), gfx::S14);
 
     // ----- botones del costado -----
-    const float bx = W - 74;
+    // si la ventana es baja (o la interfaz grande), los botones se achican para que quepan
+    const float sb = std::clamp((panelTop - topH - 24) / 5.f - 8.f, 40.f, 60.f), sgap = sb + 8;
+    const float bx = W - 14 - sb;
     float by = topH + 14;
-    if (ui::sideButton(bx, by, 60, 60, "i_gear", "Ajustes", mint(), settingsOpen)) { settingsOpen = !settingsOpen; dataOpen = hudOpen = false; }
-    by += 68;
-    if (ui::sideButton(bx, by, 60, 60, "u_var", "Datos", mint(), dataOpen)) { dataOpen = !dataOpen; settingsOpen = hudOpen = false; }
-    by += 68;
-    if (ui::sideButton(bx, by, 60, 60, "u_ui", "UI", mint(), hudOpen)) { hudOpen = !hudOpen; settingsOpen = dataOpen = false; }
-    by += 68;
-    if (ui::sideButton(bx, by, 60, 60, "i_save", "Guardar")) save();
-    by += 68;
-    if (ui::sideButton(bx, by, 60, 60, "i_play", "Probar")) { startPlay(curScene); return; }
+    if (ui::sideButton(bx, by, sb, sb, "i_gear", "Ajustes", mint(), settingsOpen)) { settingsOpen = !settingsOpen; dataOpen = hudOpen = false; }
+    by += sgap;
+    if (ui::sideButton(bx, by, sb, sb, "u_var", "Datos", mint(), dataOpen)) { dataOpen = !dataOpen; settingsOpen = hudOpen = false; }
+    by += sgap;
+    if (ui::sideButton(bx, by, sb, sb, "u_ui", "UI", mint(), hudOpen)) { hudOpen = !hudOpen; settingsOpen = dataOpen = false; }
+    by += sgap;
+    if (ui::sideButton(bx, by, sb, sb, "i_save", "Guardar")) save();
+    by += sgap;
+    if (ui::sideButton(bx, by, sb, sb, "i_play", "Probar")) { startPlay(curScene); return; }
 
     // ----- capa y herramientas (abajo de la vista) -----
     const float chipW = gfx::textWidth("Capa principal", gfx::S14) + 50;
@@ -787,10 +990,21 @@ void drawMap(float W, float H) {
     gfx::icon("m_layers", 18, panelTop - 40, 24, black());
     gfx::text(48, panelTop - 37, "Capa principal", black(), gfx::S14);
     const float tsz = 50;
-    float tx = W - (tsz + 10) * 3 - 6;
-    if (ui::iconButton(tx, panelTop - tsz - 8, tsz, "m_p_select", card(), tool == Tool::Select, txt())) tool = Tool::Select;
-    if (ui::iconButton(tx + tsz + 10, panelTop - tsz - 8, tsz, "i_hand", card(), tool == Tool::Hand)) tool = Tool::Hand;
-    if (ui::iconButton(tx + (tsz + 10) * 2, panelTop - tsz - 8, tsz, "i_eraser", card(), tool == Tool::Eraser)) tool = tool == Tool::Eraser ? Tool::Paint : Tool::Eraser;
+    float tx = W - 86 - (tsz + 10) * 5;
+    const float ty = panelTop - tsz - 8;
+    if (ui::iconButton(tx, ty, tsz, "m_p_rectf", card(), tool == Tool::Fill, txt())) tool = tool == Tool::Fill ? Tool::Paint : Tool::Fill;
+    if (ui::iconButton(tx + (tsz + 10), ty, tsz, "i_dropper", card(), tool == Tool::Pick)) tool = tool == Tool::Pick ? Tool::Paint : Tool::Pick;
+    if (ui::iconButton(tx + (tsz + 10) * 2, ty, tsz, "m_p_select", card(), tool == Tool::Select, txt())) tool = Tool::Select;
+    if (ui::iconButton(tx + (tsz + 10) * 3, ty, tsz, "i_hand", card(), tool == Tool::Hand)) tool = Tool::Hand;
+    if (ui::iconButton(tx + (tsz + 10) * 4, ty, tsz, "i_eraser", card(), tool == Tool::Eraser)) tool = tool == Tool::Eraser ? Tool::Paint : Tool::Eraser;
+    {   // qué hace la herramienta elegida
+        const char* tips[] = {"Pintar: clic pone, arrastrando pinta en el mismo piso", "Mano: arrastra para girar (Shift: mover)", "Goma: clic borra bloques y objetos",
+                              "Elegir: toca un objeto para moverlo, girarlo o copiarlo", "Rellenar: arrastra un rectángulo (Shift: borrar)", "Gotero: toca algo para pintar con eso"};
+        const std::string tip = tips[(int)tool];
+        const float tw = gfx::textWidth(tip, gfx::S14) + 24;
+        gfx::rect(tx - tw - 12, ty + 10, tw, 30, Col(0, 0, 0, 0.45f), 15);
+        gfx::text(tx - tw, ty + 10 + (30 - gfx::lineHeight(gfx::S14)) * 0.5f, tip, Col(1, 1, 1, 0.92f), gfx::S14);
+    }
 
     // ----- ajustes de la escena -----
     if (settingsOpen) {
@@ -830,6 +1044,46 @@ void drawMap(float W, float H) {
             s.shadows = !s.shadows; dirtyProject = true;
         }
         if (ui::button(px + 18, py + ph - 52, pw - 36, 40, "Listo", mint(), black())) settingsOpen = false;
+    }
+
+    // ----- el objeto elegido: moverlo, girarlo, agrandarlo, copiarlo -----
+    if (inspOpen && selectedObject < (int)s.objects.size()) {
+        Object& o = s.objects[selectedObject];
+        const Asset* a = cur.asset(o.asset);
+        const float x = inspX, y = inspY, w = inspW;
+        gfx::shadowRect(x, y, w, inspH, 14);
+        gfx::rect(x, y, w, inspH, sheet(), 14, 3, black());
+        gfx::rect(x + 14, y + 14, 56, 56, card(), 10);
+        if (a) world::drawAssetThumb(cur, *a, x + 15, y + 15, 54, 0x333336);
+        gfx::text(x + 82, y + 18, a ? gfx::ellipsize(a->name, w - 96, gfx::S19, true) : "?", txt(), gfx::S19, true);
+        gfx::text(x + 82, y + 46, a ? kindName(a->kind) : "", dim(), gfx::S14);
+        float ry = y + 86;
+        const float step = in.shift ? 0.1f : 0.5f;
+        auto row = [&](const char* label, float& v, float st, float lo, float hi, const char* fmt) {
+            gfx::text(x + 16, ry + 11, label, txt(), gfx::S16);
+            if (ui::iconButton(x + w - 150, ry, 38, "m_minus", card(), false, txt())) { pushUndo(); v = std::max(lo, v - st); dirtyProject = true; }
+            char b[32]; std::snprintf(b, sizeof b, fmt, v);
+            gfx::textCentered(x + w - 82, ry + 19, b, txt(), gfx::S16, true);
+            if (ui::iconButton(x + w - 52, ry, 38, "m_plus", card(), false, txt())) { pushUndo(); v = std::min(hi, v + st); dirtyProject = true; }
+            ry += 44;
+        };
+        row("X", o.pos.x, step, -999, 999, "%.1f");
+        row("Y (alto)", o.pos.y, step, -100, 200, "%.1f");
+        row("Z", o.pos.z, step, -999, 999, "%.1f");
+        float deg = std::fmod(o.rotY * 180.f / 3.14159265f + 3600.f, 360.f);
+        const float before = deg;
+        row("Giro", deg, in.shift ? 15.f : 90.f, -360, 720, "%.0f°");
+        if (deg != before) o.rotY = deg * 3.14159265f / 180.f;
+        row("Tamaño", o.scale, 0.25f, 0.25f, 10.f, "%.2f");
+        gfx::text(x + 16, ry + 2, "Shift: pasos finos · Ctrl+D: duplicar", dim(), gfx::S14);
+        ry += 26;
+        if (ui::button(x + 14, ry, (w - 38) * 0.5f, 40, "Duplicar", blue(), Col(1, 1, 1), "i_copy", gfx::S14, true)) {
+            Object c = o; c.id = newId(); c.pos.x += 1;
+            pushUndo(); s.objects.push_back(c); selectedObject = (int)s.objects.size() - 1; dirtyProject = true;
+        }
+        if (ui::button(x + 24 + (w - 38) * 0.5f, ry, (w - 38) * 0.5f, 40, "Borrar", red(), black(), "i_trash", gfx::S14, true)) {
+            pushUndo(); s.objects.erase(s.objects.begin() + selectedObject); selectedObject = -1; dirtyProject = true;
+        }
     }
 
     // ----- Datos: las variables del juego -----
@@ -987,14 +1241,20 @@ void drawMap(float W, float H) {
 
 }
 
-void editor::init() {}
+void editor::init() { loadSettings(); }
+float editor::uiScale() { return uiScaleVal; }
 
 void editor::frame(int w, int h) {
     const float W = (float)w, H = (float)h;
     ui::setBlocked(confirm.open || (screen == Screen::Hub && newOpen) || (screen == Screen::Map && addOpen));
     switch (screen) {
         case Screen::Hub: drawHub(W, H); break;
-        case Screen::Board: drawBoard(W, H); break;
+        case Screen::Board:
+            ui::setBlocked(confirm.open || sceneMenu >= 0 || gameCfgOpen);
+            drawBoard(W, H);
+            ui::setBlocked(confirm.open);
+            if (screen == Screen::Board) { drawSceneMenu(W, H); drawGameCfg(W, H); }
+            break;
         case Screen::Map:
             drawMap(W, H);
             if (addOpen) { ui::setBlocked(confirm.open); drawAddAsset(W, H); }
@@ -1028,7 +1288,8 @@ void editor::debugOpen(const std::string& what) {
     const bool play = w.rfind("jugar", 0) == 0;
     const bool models = w.find("modelos") != std::string::npos;
     if (models) w = play ? "jugar" : "mapa";
-    if (w == "bloques" || w == "datos" || w == "ui" || w == "jugar") w = "mapa";
+    if (w == "bloques" || w == "datos" || w == "ui" || w == "jugar" || w == "inspector" || w == "rellenar") w = "mapa";
+    if (w == "ajustesjuego" || w == "escenamenu") w = "tablero";
     if (w == "jugar_rpg") w = "rpg";
     if (w == "jugar_primera") w = "primera";
     if ((w == "tablero" || w == "mapa" || w == "rpg" || w == "primera") && !hubProjects.empty()) {
@@ -1065,6 +1326,12 @@ void editor::debugOpen(const std::string& what) {
         if (what == std::string("anadir_modelos")) { openAddAsset(Kind::Actor); addModel = robot.model; addName = "Robot"; }
     }
     if (what == "bloques") { scripteditor::open("aldeano"); screen = Screen::Script; }
+    if (what == std::string("apariencia")) hubPage = 1;
+    if (what == std::string("creditos")) hubPage = 2;
+    if (what == std::string("inspector") && scene() && !scene()->objects.empty()) { tool = Tool::Select; selectedObject = 0; }
+    if (what == std::string("rellenar")) { tool = Tool::Fill; world::setBoxPreview(true, {2, 1, -2}, {6, 1, 2}, false); }
+    if (what == std::string("ajustesjuego")) gameCfgOpen = true;
+    if (what == std::string("escenamenu")) { sceneMenu = 0; sceneMenuX = 300; sceneMenuY = 260; }
     if (what == std::string("exportar_modelos")) {
         std::string out, err;
         if (packager::exportGame(cur, out, err)) std::printf("EXPORTADO %s\n", out.c_str()); else std::printf("ERROR %s\n", err.c_str());

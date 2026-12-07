@@ -11,7 +11,7 @@
 <p align="center"><img src="docs/editor-mapa.png" alt="El editor de mapas de Forja 3D" width="90%"></p>
 
 > [!NOTE]
-> Forja 3D **v1.0**: las 6 etapas están hechas. Mapas en 3D, Probar, Bloques de Forja, Datos, UI, **tus modelos 3D** (.glb .gltf .obj con texturas, huesos y animaciones), luces y sombras, agua, partículas, sonidos y **exportar tu juego a .exe**.
+> Forja 3D **v1.1**: las 6 etapas están hechas. Mapas en 3D, Probar, Bloques de Forja, Datos, UI, **tus modelos 3D** (.glb .gltf .obj con texturas, huesos y animaciones), luces y sombras, agua, partículas, sonidos y **exportar tu juego a .exe**.
 
 ## Descargar
 En [Actions](https://github.com/dogmemes/forja-3D/actions/workflows/windows.yml), abre la última compilación con ✅ y descarga **Forja3D-Windows**. Es un solo `Forja3D.exe`, no se instala.
@@ -55,6 +55,16 @@ En el panel de abajo toca **Añadir**: elige un dibujo o **trae tu modelo** (.gl
 ### Luces, sombras y agua
 Sombras del sol de verdad, hora del día (**día, tarde, noche** con estrellas), antorchas que alumbran, agua con olas donde se nada, partículas y sonidos (moneda, salto, golpe, disparo, ganar...). En **Ajustes** de la escena.
 <p align="center"><img src="docs/noche.png" alt="De noche" width="90%"></p>
+
+### Más herramientas (1.1)
+- **Rellenar**: arrastra un rectángulo de bloques (con Shift, borra). **Gotero**: toca algo para pintar con eso.
+- **Elegir** un objeto abre su panel: posición X/Y/Z, giro, tamaño, duplicar y borrar. Ctrl+C, Ctrl+V, Ctrl+D.
+- Escenas: cambiar nombre, duplicar, mapa inicial y borrar (el engranaje de cada tarjeta).
+- **Ajustes del juego**: velocidad, salto, gravedad, cámara y ayuda de teclas.
+- **Apariencia**: tamaño de la interfaz (85 % a 150 %) y cámara al revés. **Créditos**.
+- Objetos nuevos: **puerta** (lleva a la escena siguiente), **resorte** (salta alto) y **pinchos** (hacen daño).
+- Bloques nuevos: Si toca, Si está apretada, al azar, Multiplicar, Mirar al jugador, Girar, Sacudir la cámara.
+<p align="center"><img src="docs/elegir.png" alt="Objeto elegido" width="45%"> <img src="docs/ajustes-juego.png" alt="Ajustes del juego" width="45%"></p>
 
 ### Exportar
 En el tablero, **Exportar** crea `Documentos\Forja 3D\Juegos exportados\<nombre>\<nombre>.exe`: un solo archivo con tu juego adentro (y tus modelos), que se juega sin Forja 3D. Esc pausa.

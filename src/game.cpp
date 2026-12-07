@@ -64,7 +64,8 @@ int playerIdx = -1;
 std::map<int, bool> prevKeys;
 std::map<int, bool> keyHit;     // teclas apretadas este cuadro
 
-const float GRAV = 32.f, JUMP = 13.5f, SPEED = 5.5f;
+float GRAV = 32.f, JUMP = 13.5f, SPEED = 5.5f;
+double shakeUntil = 0;
 
 // ---------- utilidades ----------
 int keyCode(const std::string& k) {
@@ -205,6 +206,7 @@ void loadScene(const std::string& id) {
         const Asset* a = P.asset(o.asset);
         if (!a) continue;
         E.push_back(makeEnt(a, o.pos));
+        E.back().size *= o.scale;
         if (E.back().player && playerIdx < 0) playerIdx = (int)E.size() - 1;
     }
     if (playerIdx >= 0) {
@@ -252,6 +254,9 @@ void spawnFrom(int i, const std::string& assetId, bool shot) {
     spawnQueue.push_back(e);
 }
 
+bool overlap(const Ent& a, const Ent& b);
+bool keyNow(int k);
+
 // ejecuta un bloque; true = hay que esperar al próximo cuadro
 bool exec(int i, Thread& th, const Block& b) {
     auto arg = [&](size_t k) -> std::string { return k < b.args.size() ? b.args[k] : std::string(); };
@@ -272,6 +277,29 @@ bool exec(int i, Thread& th, const Block& b) {
         const bool ok = cmp == "<" ? a < c : (cmp == ">" ? a > c : std::fabs(a - c) < 1e-9);
         if (ok && !b.kids.empty()) th.st.push_back({&b.kids, 0, 1, false});
     }
+    else if (op == "iftouch") {
+        bool hit = false;
+        for (int j = 0; j < (int)E.size() && !hit; j++)
+            if (j != i && E[j].alive && (arg(0) == "jugador" ? E[j].player : E[j].asset == arg(0)) && overlap(E[i], E[j])) hit = true;
+        if (hit && !b.kids.empty()) th.st.push_back({&b.kids, 0, 1, false});
+    }
+    else if (op == "ifkey") { const int k = keyCode(arg(0)); if ((keyNow(k) || keyHit[k]) && !b.kids.empty()) th.st.push_back({&b.kids, 0, 1, false}); }
+    else if (op == "random") {
+        static unsigned r = 4242;
+        r = r * 1103515245u + 12345u;
+        double lo = num(arg(1)), hi = num(arg(2));
+        if (lo > hi) std::swap(lo, hi);
+        const bool whole = std::fabs(lo - std::round(lo)) < 1e-9 && std::fabs(hi - std::round(hi)) < 1e-9;
+        const double f = ((r >> 8) & 0xffffff) / (double)0x1000000;
+        vars[arg(0)] = whole ? std::floor(lo + f * (hi - lo + 1)) : lo + f * (hi - lo);
+    }
+    else if (op == "mult") vars[arg(0)] *= num(arg(1));
+    else if (op == "face") { if (playerIdx >= 0) { V3 d = E[playerIdx].pos - e.pos; d.y = 0; if (len(d) > 0.01f) e.face = norm(d); } }
+    else if (op == "turn") {
+        const float a = (float)num(arg(0)) * 3.14159265f / 180.f, c = std::cos(a), sn = std::sin(a);
+        e.face = V3(e.face.x * c + e.face.z * sn, 0, -e.face.x * sn + e.face.z * c);
+    }
+    else if (op == "shake") shakeUntil = T + std::max(0.1, num(arg(0)));
     else if (op == "set") vars[arg(0)] = num(arg(1));
     else if (op == "add") vars[arg(1)] += num(arg(0));
     else if (op == "say") { e.say = game::fillText(arg(0), vars); e.sayUntil = T + std::max(0.3, num(arg(1))); }
@@ -508,6 +536,20 @@ void update(float dt, const ui::Input& in) {
                 sound::play(o.art == "corazon" ? "vida" : "moneda");
                 burst(o.pos + V3(0, o.size * 0.5f, 0), o.art == "corazon" ? hex(0xFF4D5E) : hex(0xFFD43B), 14, 3.f);
                 kill(j);
+            } else if (k == Kind::Prop && o.art == "resorte") {
+                if (p.vel.y <= 0 && p.pos.y > o.pos.y + 0.1f) {
+                    p.vel.y = JUMP * 1.55f;
+                    sound::play("salto");
+                    burst(o.pos + V3(0, 0.6f, 0), hex(0xFF5A64), 10, 3.f, 0.1f);
+                }
+            } else if (k == Kind::Prop && o.art == "pinchos") {
+                hurtPlayer(j);
+            } else if (k == Kind::Prop && o.art == "puerta" && fresh) {
+                // la puerta lleva a la escena siguiente (en la última, se gana)
+                size_t at = 0;
+                for (size_t q = 0; q < P.scenes.size(); q++) if (P.scenes[q].id == S.id) at = q;
+                if (at + 1 < P.scenes.size()) { pendingScene = P.scenes[at + 1].name; sound::play("vida"); }
+                else state = State::Won;
             } else if (k == Kind::Prop && o.art == "bandera") {
                 state = State::Won;
             } else if (o.npc && fresh) {
@@ -553,7 +595,12 @@ void placeCamera(float W, float H) {
         cam.target = cam.target + (want - cam.target) * 0.15f;
         cam.fov = 0.9f;
         if (S.mode == "rpg") { cam.yaw = 0; cam.pitch = 0.95f; cam.dist = 15; }
-        else { cam.yaw = -0.3f; cam.pitch = 0.28f; cam.dist = 12; }
+        else { cam.yaw = -0.3f; cam.pitch = 0.28f; cam.dist = P.cfg.camDist; }
+        if (S.mode == "rpg") cam.dist = P.cfg.camDist * 1.25f;
+    }
+    if (T < shakeUntil) {
+        const float k = (float)(shakeUntil - T) * 0.6f;
+        cam.target += V3(std::sin((float)T * 61.f) * k, std::cos((float)T * 47.f) * k, 0);
     }
 }
 
@@ -605,6 +652,8 @@ void game::setStandalone(bool on) { standalone = on; }
 
 void game::start(const Project& p, const std::string& sceneId) {
     P = p;
+    SPEED = P.cfg.speed; JUMP = P.cfg.jump; GRAV = P.cfg.gravity;
+    shakeUntil = 0;
     paused = false;
     vars.clear();
     for (const Var& v : P.vars) vars[v.name] = v.value;
@@ -732,8 +781,11 @@ bool game::frame(float W, float H, const ui::Input& in) {
                                                          : "WASD: caminar · Clic derecho arrastrando: mirar · Espacio: saltar · Clic: disparar · Esc: salir")
                      : (standalone ? "Flechas o WASD: caminar · Espacio: saltar · X: disparar · Esc: pausa" : "Flechas o WASD: caminar · Espacio: saltar · X: disparar · Esc: salir");
     const float hw = gfx::textWidth(help, gfx::S14) + 30;
-    gfx::rect((W - hw) * 0.5f, H - 46, hw, 34, Col(0, 0, 0, 0.45f), 17);
-    gfx::text((W - hw) * 0.5f + 15, H - 46 + (34 - gfx::lineHeight(gfx::S14)) * 0.5f, help, Col(1, 1, 1, 0.9f), gfx::S14);
+    if (P.cfg.help && T < 12) {   // la ayuda se ve al empezar y después se va
+        const float a = (float)std::min(1.0, (12 - T) / 1.5);
+        gfx::rect((W - hw) * 0.5f, H - 46, hw, 34, Col(0, 0, 0, 0.45f * a), 17);
+        gfx::text((W - hw) * 0.5f + 15, H - 46 + (34 - gfx::lineHeight(gfx::S14)) * 0.5f, help, Col(1, 1, 1, 0.9f * a), gfx::S14);
+    }
 
     // ganaste / perdiste
     if (state != State::Playing) {

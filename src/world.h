@@ -25,6 +25,7 @@ struct RayHit {
 
 namespace world {
 struct Particle { V3 p; float size, r, g, b, a; };
+void setBoxPreview(bool on, Cell a = Cell(), Cell b = Cell(), bool erase = false);   // la caja de Rellenar
 void setParticles(const std::vector<Particle>* list);   // las del juego (nullptr = ninguna)
 bool init();
 void markDirty(const Scene* s = nullptr);                       // los bloques cambiaron: rehacer la malla (nullptr = todas)

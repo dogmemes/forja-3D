@@ -28,6 +28,8 @@ const std::vector<blocks::Def>& blocks::defs() {
         {"stop", 1, "Detenerse", "", {}},
         {"jump", 1, "Saltar con fuerza {}", "N", {"10"}},
         {"follow", 1, "Seguir al jugador velocidad {}", "N", {"2"}},
+        {"face", 1, "Mirar al jugador", "", {}},
+        {"turn", 1, "Girar {} grados", "N", {"90"}},
         {"moveby", 1, "Moverse {} bloques hacia {}", "ND", {"1", "arriba"}},
         {"goto", 1, "Ir a x {} y {} z {}", "NNN", {"0", "2", "0"}},
         // Control
@@ -35,9 +37,13 @@ const std::vector<blocks::Def>& blocks::defs() {
         {"repeat", 2, "Repetir {} veces", "N", {"3"}, false, true},
         {"forever", 2, "Por siempre", "", {}, false, true},
         {"if", 2, "Si {} {} {}", "VCN", {"monedas", "=", "5"}, false, true},
+        {"iftouch", 2, "Si toca {}", "A", {"jugador"}, false, true},
+        {"ifkey", 2, "Si está apretada {}", "K", {"Espacio"}, false, true},
         // Datos
         {"set", 3, "Fijar {} a {}", "VN", {"monedas", "0"}},
         {"add", 3, "Sumar {} a {}", "NV", {"1", "monedas"}},
+        {"mult", 3, "Multiplicar {} por {}", "VN", {"puntos", "2"}},
+        {"random", 3, "Fijar {} al azar entre {} y {}", "VNN", {"puntos", "1", "10"}},
         // Apariencia
         {"say", 4, "Decir {} por {} s", "TN", {"¡Hola!", "2"}},
         {"art", 4, "Cambiar dibujo a {}", "R", {"heroe"}},
@@ -55,6 +61,7 @@ const std::vector<blocks::Def>& blocks::defs() {
         {"lose", 5, "Perder el juego", "", {}},
         {"scene", 5, "Ir a la escena {}", "S", {""}},
         {"sound", 5, "Sonar {}", "M", {"moneda"}},
+        {"shake", 5, "Sacudir la cámara {} s", "N", {"0.5"}},
         {"daytime", 5, "Poner la hora {}", "H", {"noche"}},
     };
     return d;

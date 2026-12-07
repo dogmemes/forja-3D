@@ -51,6 +51,7 @@ int main(int, char**) {
     const int shotFrame = std::getenv("FORJA_CUADRO") ? std::atoi(std::getenv("FORJA_CUADRO")) : 4;
 
     ui::Input in;
+    float k = 1.f;   // tamaño de la interfaz
     bool running = true;
     while (running) {
         for (int b = 0; b < 3; b++) { in.pressed[b] = false; in.released[b] = false; }
@@ -59,9 +60,9 @@ int main(int, char**) {
         while (plat::poll(e)) {
             switch (e.type) {
                 case plat::Event::QUIT: if (standalone || editor::wantsQuit()) running = false; break;
-                case plat::Event::MOUSE_MOVE: in.mx = e.x; in.my = e.y; break;
-                case plat::Event::MOUSE_DOWN: in.mx = e.x; in.my = e.y; in.down[e.button] = true; in.pressed[e.button] = true; break;
-                case plat::Event::MOUSE_UP: in.mx = e.x; in.my = e.y; in.down[e.button] = false; in.released[e.button] = true; break;
+                case plat::Event::MOUSE_MOVE: in.mx = e.x / k; in.my = e.y / k; break;
+                case plat::Event::MOUSE_DOWN: in.mx = e.x / k; in.my = e.y / k; in.down[e.button] = true; in.pressed[e.button] = true; break;
+                case plat::Event::MOUSE_UP: in.mx = e.x / k; in.my = e.y / k; in.down[e.button] = false; in.released[e.button] = true; break;
                 case plat::Event::WHEEL: in.wheel += e.wheel; break;
                 case plat::Event::CHAR: appendUtf8(in.chars, e.ch); break;
                 case plat::Event::KEY_DOWN: in.keyPressed = e.key; in.ctrl = e.ctrl; in.shift = e.shift; break;
@@ -76,10 +77,11 @@ int main(int, char**) {
         if (w < 1 || h < 1) { plat::swap(); continue; }
         glClearColor(0.08f, 0.08f, 0.09f, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        gfx::begin(w, h);
+        k = standalone ? 1.f : editor::uiScale();
+        gfx::begin(w, h, k);
         ui::beginFrame(in);
-        if (standalone) { if (!game::frame((float)w, (float)h, ui::input())) running = false; ui::drawToast(); }
-        else editor::frame(w, h);
+        if (standalone) { if (!game::frame((float)gfx::viewW(), (float)gfx::viewH(), ui::input())) running = false; ui::drawToast(); }
+        else editor::frame(gfx::viewW(), gfx::viewH());
         ui::endFrame();
         gfx::end();
         if (shot && ++frames == shotFrame) {

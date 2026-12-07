@@ -46,7 +46,7 @@ Como en Forja 2D: abajo el panel **Tile / Deco / Actor / Prop / Item / Weapon**,
 | 6 | Exportar tu juego a .exe, y más |
 
 ## Compilar
-- **Windows**: `cmake -S . -B build` y `cmake --build build --config Release` (Visual Studio 2022). También con MinGW.
+- **Windows**: `cmake -S . -B build` y `cmake --build build --config Release` (Visual Studio 2022 o más nuevo). También con MinGW.
 - **Linux** (para probar): `sh build_linux.sh`.
 - Las letras, íconos y dibujos van dentro del programa (`src/gen/assets.h`); si cambias algo de `arte/` o `tools/icons/`, corre `python3 tools/gen_assets.py` (necesita Pillow y rsvg-convert).
 

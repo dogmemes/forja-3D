@@ -1,6 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
+#include "ForjaPanels.h"
 #include "MainToolbar.h"
 #include "render/SceneRender.h"
 #include "window/PhysicsPlacementWindow.h"
@@ -530,6 +531,11 @@ void editor::MainToolbar::show() {
         ImGui::SameLine(0.0f, Theme::dpi(12.0f));
         ImGui::SetCursorPosY(startY);
         scriptBadge.draw(rowHeight);
+
+        // Forja 3D: Bloques, Recursos y Tablero, a la vista
+        ImGui::SameLine(0.0f, Theme::dpi(18.0f));
+        ImGui::SetCursorPosY(startY);
+        ForjaPanels::toolbarButtons(rowHeight);
 
         // Right: Layout, then the editor scripts' Tools strip
         const float layoutWidth = ImGui::CalcTextSize(LAYOUT_BUTTON_LABEL, nullptr, true).x + style.FramePadding.x * 2.0f;

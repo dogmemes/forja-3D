@@ -19,6 +19,8 @@ namespace jasperengine::editor {
         static bool boardOpen();
         static void setBoardOpen(bool open);
 
+        // botones grandes en la barra de arriba (Bloques, Recursos, Tablero)
+        static void toolbarButtons(float rowHeight);
         static constexpr const char* RESOURCES_WINDOW = "Recursos###ForjaRecursos";
         static constexpr const char* BOARD_WINDOW = "Tablero###ForjaTablero";
     };

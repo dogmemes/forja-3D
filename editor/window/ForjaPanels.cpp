@@ -81,10 +81,24 @@ namespace {
         return open;
     }
 
-    // primera vez que aparece: se acopla junto a la ventana Proyecto (abajo) o a la escena
-    void dockNextTo(const char* other) {
-        ImGuiWindow* window = ImGui::FindWindowByName(other);
-        if (window && window->DockId) ImGui::SetNextWindowDockID(window->DockId, ImGuiCond_FirstUseEver);
+    // pedidos de los botones de la barra: mostrar la ventana al frente y abrir una pestaña
+    bool focusResources = true, focusBoard = false;
+    const char* selectTab = nullptr;
+
+    // se acopla junto a otra ventana (Proyecto abajo, Juego arriba) si está suelta o nunca se mostró;
+    // si la otra no está acoplada, aparece flotando en el medio. Una vez por sesión: después el usuario manda
+    void dockNextTo(const char* self, const char* other, bool& done) {
+        if (done) return;
+        ImGuiWindow* target = ImGui::FindWindowByName(other);
+        if (!target) return;   // la otra todavía no se dibujó: se prueba el próximo cuadro
+        done = true;
+        ImGuiWindow* me = ImGui::FindWindowByName(self);
+        if (target->DockId && (!me || me->DockId == 0)) ImGui::SetNextWindowDockID(target->DockId, ImGuiCond_Always);
+        else if (!me) {
+            const ImGuiViewport* vp = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.7f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSize(ImVec2(820, 260), ImGuiCond_Always);
+        }
     }
 
     // ---------- una tarjeta grande con ícono y nombre ----------
@@ -208,13 +222,25 @@ namespace {
         }
     }
 
+    bool tabItem(const char* label, const char* key) {
+        const bool select = selectTab && std::strcmp(selectTab, key) == 0;
+        const bool open = ImGui::BeginTabItem(label, nullptr, select ? ImGuiTabItemFlags_SetSelected : 0);
+        if (select) selectTab = nullptr;
+        return open;
+    }
+
     void drawResources(Project* project, HierarchyWindow* hierarchy) {
         if (!resourcesFlag()) return;
-        dockNextTo(ProjectWindow::WINDOW_NAME);
+        static bool docked = false;
+        dockNextTo(ForjaPanels::RESOURCES_WINDOW, ProjectWindow::WINDOW_NAME, docked);
+        if (focusResources && docked) {
+            ImGui::SetNextWindowFocus();
+            focusResources = false;
+        }
         bool open = true;
         if (ImGui::Begin(ForjaPanels::RESOURCES_WINDOW, &open)) {
             if (ImGui::BeginTabBar("##forjaRecursos")) {
-                if (ImGui::BeginTabItem(ICON_FA_STAR " Componentes")) { componentsTab(project); ImGui::EndTabItem(); }
+                if (tabItem(ICON_FA_STAR " Componentes", "componentes")) { componentsTab(project); ImGui::EndTabItem(); }
                 if (ImGui::BeginTabItem(ICON_FA_CUBE " Formas")) { entriesTab(project, hierarchy, {"3D Object"}, false, BLUE); ImGui::EndTabItem(); }
                 if (ImGui::BeginTabItem(ICON_FA_LIGHTBULB " Luces")) { entriesTab(project, hierarchy, {"Light"}, false, YELLOW); ImGui::EndTabItem(); }
                 if (ImGui::BeginTabItem(ICON_FA_FIRE " Efectos")) { entriesTab(project, hierarchy, {"Effects"}, false, PINK); ImGui::EndTabItem(); }
@@ -236,7 +262,7 @@ namespace {
                     }
                     ImGui::EndTabItem();
                 }
-                if (ImGui::BeginTabItem(ICON_FA_PUZZLE_PIECE " Bloques")) {
+                if (tabItem(ICON_FA_PUZZLE_PIECE " Bloques", "bloques")) {
                     FileScan& files = scan(project);
                     Flow flow;
                     flow.next();
@@ -260,7 +286,12 @@ namespace {
 
     void drawBoard(Project* project) {
         if (!boardFlag()) return;
-        dockNextTo("Game");
+        static bool docked = false;
+        dockNextTo(ForjaPanels::BOARD_WINDOW, "Game", docked);
+        if (focusBoard && docked) {
+            ImGui::SetNextWindowFocus();
+            focusBoard = false;
+        }
         bool open = true;
         if (ImGui::Begin(ForjaPanels::BOARD_WINDOW, &open)) {
             ImGui::TextUnformatted("Escenas del juego");
@@ -307,4 +338,33 @@ bool ForjaPanels::boardOpen() { return boardFlag(); }
 void ForjaPanels::setBoardOpen(bool open) {
     boardFlag() = open;
     ForjaIdioma::setPref("panel_tablero", open ? "1" : "0");
+}
+
+void ForjaPanels::toolbarButtons(float rowHeight) {
+    // los botones de Forja: grandes, de color, como los de Forja 2D
+    const auto button = [rowHeight](const char* label, const ImVec4& color, const char* tip) {
+        ImGui::PushStyleColor(ImGuiCol_Button, color);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(color.x * 0.85f + 0.15f, color.y * 0.85f + 0.15f, color.z * 0.85f + 0.15f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.06f, 1.0f));
+        const bool pressed = ImGui::Button(label, ImVec2(0.0f, rowHeight));
+        ImGui::PopStyleColor(3);
+        ImGui::SetItemTooltip("%s", tip);
+        return pressed;
+    };
+    if (button(ICON_FA_PUZZLE_PIECE " Bloques", MINT, "Programa con bloques de colores: abre tus bloques o crea unos nuevos")) {
+        setResourcesOpen(true);
+        focusResources = true;
+        selectTab = "bloques";
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    if (button(ICON_FA_STAR " Recursos", ImVec4(1.0f, 0.83f, 0.23f, 1.0f), "Componentes, formas, luces, modelos...: toca uno y aparece en la escena")) {
+        setResourcesOpen(true);
+        focusResources = true;
+        selectTab = "componentes";
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    if (button(ICON_FA_MAP " Tablero", ImVec4(0.45f, 0.80f, 1.0f, 1.0f), "Tus escenas como tarjetas")) {
+        setBoardOpen(true);
+        focusBoard = true;
+    }
 }

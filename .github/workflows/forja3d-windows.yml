@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: write   # ccache-save borra la entrada vieja del caché al guardar la nueva
 
 jobs:
   editor-windows:
@@ -34,8 +35,20 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
+      # Forja 3D: caché de compilación (ccache, como el CI de JasperEngine). La primera vez compila todo
+      # (unas 3 horas); después solo lo que cambió, y el resto sale del caché en minutos.
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: forja3d-windows-editor
+          max-size: 3G
       - name: Build the editor
         run: tools/ci/windows.sh editor
+      - uses: ./.github/actions/ccache-save
+        if: ${{ !cancelled() }}
+        with:
+          lane: forja3d-windows-editor
+          prune: 'true'
+          status: ${{ job.status }}
       - name: Package the zip
         run: |
           tools/ci/windows.sh package "$JASPERENGINE_VERSION"

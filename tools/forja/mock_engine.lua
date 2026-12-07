@@ -40,7 +40,7 @@ QM.__mul = function(a, b)
 end
 QM.__index = { getPitch = function(q) return q.ex end, getYaw = function(q) return q.ey end, getRoll = function(q) return q.ez end, inverse = function(q) return quat(-q.ex, -q.ey, -q.ez) end }
 QM.__tostring = function(q) return string.format("Q(%g,%g,%g)", q.ex, q.ey, q.ez) end
-M.Quaternion = setmetatable({ IDENTITY = quat(), euler = function(x, y, z) return quat(x, y, z) end, angleAxis = function(a, ax) return quat(ax.x * a, ax.y * a, ax.z * a) end }, { __call = function(_, x, y, z) return quat(x, y, z) end })
+M.Quaternion = setmetatable({ IDENTITY = quat(), lookRotation = function(v) return quat(0, math.deg(math.atan(v.x, v.z)), 0) end, euler = function(x, y, z) return quat(x, y, z) end, angleAxis = function(a, ax) return quat(ax.x * a, ax.y * a, ax.z * a) end }, { __call = function(_, x, y, z) return quat(x, y, z) end })
 M.RotationOrder = { YXZ = 1 }
 M.BodyType = { STATIC = 0, KINEMATIC = 1, DYNAMIC = 2 }
 

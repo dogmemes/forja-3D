@@ -3147,7 +3147,7 @@ const std::vector<fs::path>& editor::ProjectWindow::treeSubdirectories(const fs:
         it.increment(ec);
 
         // Skip hidden directories (starting with '.') and Excluded Folders
-        if (entry.path().filename().string()[0] == '.' || ExcludedFolders::isExcluded(entry.path())) {
+        if (entry.path().filename().string()[0] == '.' || entry.path().filename() == "_forja" || ExcludedFolders::isExcluded(entry.path())) {   // Forja 3D: _forja (componentes de Forja) no se muestra
             continue;
         }
 
@@ -3325,7 +3325,7 @@ void editor::ProjectWindow::scanDirectory(const fs::path& path) {
 
         // Skip hidden files and directories (starting with '.'), and Excluded Folders (Project
         // Settings > Editor: the editor never looks inside them)
-        if (entry.path().filename().string()[0] == '.' || ExcludedFolders::isExcluded(entry.path())) {
+        if (entry.path().filename().string()[0] == '.' || entry.path().filename() == "_forja" || ExcludedFolders::isExcluded(entry.path())) {   // Forja 3D: _forja (componentes de Forja) no se muestra
             continue;
         }
 

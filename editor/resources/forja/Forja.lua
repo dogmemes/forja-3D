@@ -1000,6 +1000,7 @@ function F.get(o, n)
     if n == "gameObject" and o.gameObject then return F.go(o) end
     if (n == "name" or n == "tag") and o.gameObject then return F.go(o)[n] end
     if n == "enabled" and rawget(o, "entity") then return o.enabled end
+    if n == "magnitude" and type(o.length) == "function" then return o:length() end
     return nil
   end
   if t == "userdata" then

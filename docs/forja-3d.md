@@ -65,3 +65,20 @@ Las traducciones están en `tools/forja/idioma_es.txt` (una línea por texto, `I
 - **Tablero** (arriba, junto a la escena): las escenas del proyecto como tarjetas; toca una para abrirla, o crea una Escena 3D, 2D o Interfaz.
 - Se muestran u ocultan en el menú **Forja > Recursos / Tablero de escenas**.
 - **Lenguajes**: lo normal es programar con **bloques**. C#, Python, Java, C++ de Forja y los scripts de Lua, C++ nativo y HTML están escondidos; se activan en **Forja > Mostrar otros lenguajes**.
+
+## Componentes de Forja
+
+En **Recursos > Componentes**: elige un objeto y toca un componente para ponérselo. Sus valores se cambian en el Inspector.
+
+| Componente | Qué hace |
+|---|---|
+| Jugador | Flechas/WASD para moverse, Espacio para saltar (con Rigidbody usa la física) |
+| Vida | Vida del objeto; al llegar a 0 el jugador reinicia la escena y los demás desaparecen |
+| Enemigo | Persigue al jugador cuando está cerca y le quita vida al tocarlo |
+| Moneda | Gira; al tocarla el jugador suma puntos (`ForjaGlobals` "puntos") y desaparece |
+| Meta | Al tocarla el jugador gana y pasa a la escena que escribas |
+| Plataforma móvil | Va y viene sola |
+| Cámara que sigue | En la cámara: sigue al jugador desde atrás y arriba |
+| Girar | Gira sin parar |
+
+Están escritos en C# (`tools/forja/componentes/`), se convierten a Lua con `lua5.4 tools/forja/gen_componentes.lua editor/resources/forja/ForjaComponentes_lua.h` y se prueban con `lua5.4 tools/forja/test_componentes.lua`. El editor los copia a `Lua/_forja/` del proyecto (la ventana Proyecto no muestra esa carpeta) al ponerlos en un objeto.

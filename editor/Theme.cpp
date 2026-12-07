@@ -140,7 +140,7 @@ void jasperengine::editor::Theme::apply() {
     colors[ImGuiCol_SliderGrab]                 = accent;
     colors[ImGuiCol_SliderGrabActive]           = mint;
     colors[ImGuiCol_Button]                     = hex(0x333336);
-    colors[ImGuiCol_ButtonHovered]              = hex(0x3F3F44);
+    colors[ImGuiCol_ButtonHovered]              = hex(0x1A7FC4);   // Forja: al pasar, azul
     colors[ImGuiCol_ButtonActive]               = hex(0x0E6FB5);
     colors[ImGuiCol_Header]                     = selection;
     colors[ImGuiCol_HeaderHovered]              = hex(0x2B3A47);
@@ -222,8 +222,8 @@ void jasperengine::editor::Theme::apply() {
 
     // main: a little roomier than Unity, as in Forja
     style.WindowPadding = ImVec2(8, 7);
-    style.FramePadding = ImVec2(8, 4);
-    style.ItemSpacing = ImVec2(7, 5);
+    style.FramePadding = ImVec2(10, 6);   // Forja: botones y campos más grandes, como en Forja 2D
+    style.ItemSpacing = ImVec2(8, 6);
     style.ItemInnerSpacing = ImVec2(4, 4);
     style.TouchExtraPadding = ImVec2(0, 0);
     style.IndentSpacing = 14;
@@ -231,10 +231,10 @@ void jasperengine::editor::Theme::apply() {
     style.GrabMinSize = 12;
 
     // borders: black outlines on fields, buttons and floating windows (Forja)
-    style.WindowBorderSize = 1;
+    style.WindowBorderSize = 2;
     style.ChildBorderSize = 1;
-    style.PopupBorderSize = 1;
-    style.FrameBorderSize = 1;
+    style.PopupBorderSize = 2;
+    style.FrameBorderSize = 2;   // el borde negro grueso de Forja
     style.TabBorderSize = 0;
     style.TabBarBorderSize = 1;
     style.TabBarOverlineSize = 3;
@@ -243,13 +243,13 @@ void jasperengine::editor::Theme::apply() {
     style.TabCloseButtonMinWidthUnselected = 0;
 
     // rounding
-    style.WindowRounding = 10;
+    style.WindowRounding = 14;
     style.ChildRounding = 8;
-    style.FrameRounding = 7;
-    style.PopupRounding = 10;
+    style.FrameRounding = 10;
+    style.PopupRounding = 14;
     style.ScrollbarRounding = 8;
-    style.GrabRounding = 6;
-    style.TabRounding = 7;
+    style.GrabRounding = 8;
+    style.TabRounding = 10;
 
     // tables
     style.CellPadding = ImVec2(4, 2);

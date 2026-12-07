@@ -8,6 +8,10 @@
 #include "ProjectWindow.h"
 
 #include "Project.h"
+#include "DocumentFile.h"
+#include "Out.h"
+#include "util/ScriptAttach.h"
+#include "resources/forja/ForjaComponentes_lua.h"
 #include "util/FileUtils.h"
 #include "util/ForjaIdioma.h"
 
@@ -16,6 +20,8 @@
 #include "imgui_internal.h"
 
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 #include <chrono>
 #include <cstring>
 #include <string>
@@ -148,12 +154,67 @@ namespace {
         if (n == 0) ImGui::TextDisabled("No hay nada de esto para este tipo de escena.");
     }
 
+    // ---------- componentes de Forja (como en Forja 2D: jugador, enemigo, vida, moneda...) ----------
+    struct ComponentInfo { const char* name; const char* label; const char* icon; const char* help; };
+    constexpr ComponentInfo COMPONENTS[] = {
+        {"ForjaJugador", "Jugador", ICON_FA_PERSON_RUNNING, "Lo controlas tú: flechas o WASD para moverte y Espacio para saltar (con Rigidbody usa la física)."},
+        {"ForjaVida", "Vida", ICON_FA_HEART, "Vida del objeto. Los enemigos le quitan; al llegar a 0 el jugador reinicia la escena y los demás desaparecen."},
+        {"ForjaEnemigo", "Enemigo", ICON_FA_SKULL, "Persigue al jugador cuando está cerca y le quita vida al tocarlo."},
+        {"ForjaMoneda", "Moneda", ICON_FA_COINS, "Gira; cuando el jugador la toca suma puntos y desaparece."},
+        {"ForjaMeta", "Meta", ICON_FA_FLAG_CHECKERED, "Al tocarla el jugador gana y pasa a la escena que escribas."},
+        {"ForjaPlataformaMovil", "Plataforma móvil", ICON_FA_ARROWS_LEFT_RIGHT, "Va y viene sola."},
+        {"ForjaCamaraSigue", "Cámara que sigue", ICON_FA_VIDEO, "Ponla en la cámara: sigue al jugador desde atrás y arriba."},
+        {"ForjaGirar", "Girar", ICON_FA_ROTATE, "Gira sin parar."},
+    };
+
+    const char* componentLua(const char* name) {
+        for (const ForjaComponentSource& c : kForjaComponents) if (std::strcmp(c.name, name) == 0) return c.lua;
+        return nullptr;
+    }
+
+    // escribe el componente en Lua/_forja/ (una carpeta que la ventana Proyecto no muestra) si falta o cambió
+    fs::path componentFile(Project* project, const char* name) {
+        const char* lua = componentLua(name);
+        if (!lua || project->getLuaPath().empty()) return {};
+        const fs::path file = project->getLuaPath() / "_forja" / (std::string(name) + ".lua");
+        std::string current;
+        std::error_code ec;
+        if (fs::exists(file, ec)) {
+            std::ifstream in(file, std::ios::binary);
+            current.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        if (current != lua) {
+            fs::create_directories(file.parent_path(), ec);
+            if (!DocumentFiles::write(file, lua).ok()) return {};
+        }
+        return file;
+    }
+
+    void componentsTab(Project* project) {
+        SceneProject* scene = project->getSelectedScene();
+        const std::vector<Entity> selected = scene ? project->getSelectedEntities(project->getSelectedSceneId()) : std::vector<Entity>();
+        if (selected.empty()) ImGui::TextDisabled("Elige un objeto en la escena o en la Jerarquía y toca un componente para ponérselo.");
+        else ImGui::TextDisabled("Toca un componente para ponérselo a lo que tienes elegido (%d). Sus valores se cambian en el Inspector.", (int)selected.size());
+        Flow flow;
+        int i = 0;
+        for (const ComponentInfo& c : COMPONENTS) {
+            flow.next();
+            const ImVec4 color = i % 3 == 0 ? BLUE : (i % 3 == 1 ? MINT : YELLOW);
+            if (tile(("c" + std::to_string(i++)).c_str(), c.icon, c.label, color, c.help) && scene && !selected.empty()) {
+                const fs::path file = componentFile(project, c.name);
+                if (file.empty()) Out::error("Forja: no se pudo preparar el componente %s", c.label);
+                else ScriptAttach::attachFile(project, scene, selected, file);
+            }
+        }
+    }
+
     void drawResources(Project* project, HierarchyWindow* hierarchy) {
         if (!resourcesFlag()) return;
         dockNextTo(ProjectWindow::WINDOW_NAME);
         bool open = true;
         if (ImGui::Begin(ForjaPanels::RESOURCES_WINDOW, &open)) {
             if (ImGui::BeginTabBar("##forjaRecursos")) {
+                if (ImGui::BeginTabItem(ICON_FA_STAR " Componentes")) { componentsTab(project); ImGui::EndTabItem(); }
                 if (ImGui::BeginTabItem(ICON_FA_CUBE " Formas")) { entriesTab(project, hierarchy, {"3D Object"}, false, BLUE); ImGui::EndTabItem(); }
                 if (ImGui::BeginTabItem(ICON_FA_LIGHTBULB " Luces")) { entriesTab(project, hierarchy, {"Light"}, false, YELLOW); ImGui::EndTabItem(); }
                 if (ImGui::BeginTabItem(ICON_FA_FIRE " Efectos")) { entriesTab(project, hierarchy, {"Effects"}, false, PINK); ImGui::EndTabItem(); }

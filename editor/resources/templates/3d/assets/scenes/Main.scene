@@ -418,13 +418,8 @@ entities:
       script:
         scripts:
           - type: lua
-            path: Rotator.lua
-            pathGuid: 0d793650a7ad4cf4c7c35b95167c75a4
-            className: Rotator
+            path: Cubo.lua
+            pathGuid: 7482ce445ef345d498ddafc9ab7f4594
+            className: Cubo
             enabled: true
-            properties:
-              - name: degreesPerSecond
-                displayName: degreesPerSecond
-                type: Float
-                value: 45
-                defaultValue: 45
+            properties: []

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "3d",
   "name": "3D",
-  "description": "A lit 3D scene: sun with shadows, sky, ground and a turning cube.",
+  "description": "Una escena 3D con sol y sombras, cielo, suelo y un cubo que gira con bloques de Forja.",
   "category": "Core",
   "order": 1,
   "accentColor": "#3F8F6B",

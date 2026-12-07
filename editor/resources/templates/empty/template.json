@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "empty",
-  "name": "Empty",
-  "description": "One 3D scene with only a camera.",
+  "name": "Vacío",
+  "description": "Una escena 3D con solo una cámara.",
   "category": "Core",
   "order": 0,
   "accentColor": "#5A67A7",

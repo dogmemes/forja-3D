@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "2d-pixel-art",
   "name": "2D Pixel Art",
-  "description": "Pixel Art Mode: a 320x180 base at whole-number scales, a Pixel Perfect Camera, point-filtered lossless art and a sprite moved by the arrow keys or WASD.",
+  "description": "Modo pixel art: base de 320x180 escalada sin borrones, cámara pixel perfect y un personaje que se mueve con las flechas o WASD.",
   "category": "Core",
   "order": 3,
   "accentColor": "#3D8FB0",

@@ -1,0 +1,44 @@
+{
+ "version": 1,
+ "is2D": false,
+ "triggers": [
+  {
+   "trig": "start",
+   "body": [
+    {
+     "t": "log",
+     "expr": {
+      "e": "str",
+      "v": "¡Hola desde los bloques de Forja!"
+     }
+    }
+   ]
+  },
+  {
+   "trig": "update",
+   "body": [
+    {
+     "t": "call",
+     "target": {
+      "e": "self"
+     },
+     "fn": "Unity.rotate",
+     "args": [
+      {
+       "e": "num",
+       "v": 0
+      },
+      {
+       "e": "num",
+       "v": 1
+      },
+      {
+       "e": "num",
+       "v": 0
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

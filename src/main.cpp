@@ -37,6 +37,7 @@ int main(int, char**) {
     }
     if (what) editor::debugOpen(what);
     int frames = 0;
+    const int shotFrame = std::getenv("FORJA_CUADRO") ? std::atoi(std::getenv("FORJA_CUADRO")) : 4;
 
     ui::Input in;
     bool running = true;
@@ -69,7 +70,7 @@ int main(int, char**) {
         editor::frame(w, h);
         ui::endFrame();
         gfx::end();
-        if (shot && ++frames == 4) {
+        if (shot && ++frames == shotFrame) {
             std::vector<uint8_t> px((size_t)w * h * 4);
             glPixelStorei(GL_PACK_ALIGNMENT, 1);
             glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());

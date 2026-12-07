@@ -46,6 +46,38 @@ const Asset* Project::asset(const std::string& id) const {
     for (const Asset& a : assets) if (a.id == id) return &a;
     return nullptr;
 }
+Asset* Project::assetMut(const std::string& id) {
+    for (Asset& a : assets) if (a.id == id) return &a;
+    return nullptr;
+}
+Var* Project::var(const std::string& name) {
+    for (Var& v : vars) if (v.name == name) return &v;
+    return nullptr;
+}
+
+static Json blockJson(const Block& b) {
+    Json o = Json::object();
+    o["op"] = b.op;
+    Json a = Json::array();
+    for (auto& s : b.args) a.push(s);
+    o["args"] = a;
+    if (!b.kids.empty()) { Json k = Json::array(); for (auto& c : b.kids) k.push(blockJson(c)); o["kids"] = k; }
+    return o;
+}
+static Block blockFrom(const Json& o) {
+    Block b;
+    b.op = o["op"].str();
+    for (size_t i = 0; i < o["args"].size(); i++) b.args.push_back(o["args"][i].str());
+    for (size_t i = 0; i < o["kids"].size(); i++) b.kids.push_back(blockFrom(o["kids"][i]));
+    return b;
+}
+static void defaultData(Project& p) {
+    p.vars = {{"monedas", 0}, {"vidas", 3}, {"puntos", 0}};
+    HudItem a; a.art = "corazon"; a.text = "{vidas}"; a.fx = 0.02f; a.fy = 0.03f;
+    HudItem b; b.art = "moneda"; b.text = "{monedas}"; b.fx = 0.02f; b.fy = 0.13f;
+    p.hud = {a, b};
+}
+
 Scene* Project::scene(const std::string& id) {
     for (Scene& s : scenes) if (s.id == id) return &s;
     return scenes.empty() ? nullptr : &scenes[0];
@@ -63,9 +95,28 @@ Json Project::toJson() const {
         o["id"] = a.id; o["name"] = a.name; o["kind"] = kindKey(a.kind); o["art"] = a.art;
         if (!a.team.empty()) o["team"] = a.team;
         o["size"] = a.size;
+        if (!a.scripts.empty()) {
+            Json sc = Json::array();
+            for (const Script& q : a.scripts) {
+                Json so = Json::object();
+                so["event"] = q.event;
+                Json ar = Json::array(); for (auto& x : q.args) ar.push(x);
+                so["args"] = ar; so["x"] = q.x; so["y"] = q.y;
+                Json bd = Json::array(); for (auto& b : q.body) bd.push(blockJson(b));
+                so["body"] = bd;
+                sc.push(so);
+            }
+            o["scripts"] = sc;
+        }
         as.push(o);
     }
     j["assets"] = as;
+    Json vs = Json::array();
+    for (const Var& v : vars) { Json o = Json::object(); o["name"] = v.name; o["value"] = v.value; vs.push(o); }
+    j["vars"] = vs;
+    Json hs = Json::array();
+    for (const HudItem& h : hud) { Json o = Json::object(); o["art"] = h.art; o["text"] = h.text; o["x"] = h.fx; o["y"] = h.fy; hs.push(o); }
+    j["hud"] = hs;
     Json ss = Json::array();
     for (const Scene& s : scenes) {
         Json o = Json::object();
@@ -105,7 +156,25 @@ Project Project::fromJson(const Json& j) {
         Asset a;
         a.id = o["id"].str(); a.name = o["name"].str(); a.kind = kindFromKey(o["kind"].str()); a.art = o["art"].str();
         a.team = o["team"].str(); a.size = (float)o["size"].num(1);
+        for (size_t k = 0; k < o["scripts"].size(); k++) {
+            const Json& so = o["scripts"][k];
+            Script q;
+            q.event = so["event"].str("start");
+            for (size_t m = 0; m < so["args"].size(); m++) q.args.push_back(so["args"][m].str());
+            q.x = (float)so["x"].num(40); q.y = (float)so["y"].num(40);
+            for (size_t m = 0; m < so["body"].size(); m++) q.body.push_back(blockFrom(so["body"][m]));
+            a.scripts.push_back(q);
+        }
         p.assets.push_back(a);
+    }
+    if (!j.has("vars")) defaultData(p);   // proyectos de antes de la etapa 3
+    else {
+        for (size_t i = 0; i < j["vars"].size(); i++) p.vars.push_back({j["vars"][i]["name"].str(), j["vars"][i]["value"].num()});
+        for (size_t i = 0; i < j["hud"].size(); i++) {
+            const Json& o = j["hud"][i];
+            HudItem h; h.art = o["art"].str(); h.text = o["text"].str(); h.fx = (float)o["x"].num(0.02); h.fy = (float)o["y"].num(0.03);
+            p.hud.push_back(h);
+        }
     }
     for (size_t i = 0; i < j["scenes"].size(); i++) {
         const Json& o = j["scenes"][i];
@@ -161,6 +230,20 @@ Project makeTemplate(const std::string& templateId, const std::string& version, 
     Project p;
     p.id = newId(); p.name = name; p.templateId = templateId + "/" + version;
     defaultAssets(p);
+    defaultData(p);
+    if (version == "ejemplo") {
+        // unos bloques de ejemplo para ver cómo funciona
+        auto blk = [](const char* op, std::vector<std::string> args) { Block b; b.op = op; b.args = args; return b; };
+        Script hi; hi.event = "touch"; hi.args = {"jugador"};
+        hi.body = {blk("say", {"¡Hola, aventurero!", "2"})};
+        p.assetMut("aldeano")->scripts.push_back(hi);
+        Script st; st.event = "start";
+        st.body = {blk("message", {templateId == "plataformas" ? "¡Llega a la bandera!" : "¡Junta todas las monedas!"})};
+        p.assetMut("heroe")->scripts.push_back(st);
+        Script bat; bat.event = "every"; bat.args = {"2"};
+        bat.body = {blk("jump", {"6"})};
+        p.assetMut("slime")->scripts.push_back(bat);
+    }
     Scene s;
     s.id = newId();
     const bool sample = version == "ejemplo";

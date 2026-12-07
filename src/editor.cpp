@@ -10,12 +10,16 @@
 #include "gfx.h"
 #include "ui.h"
 #include "world.h"
+#include "blocks.h"
+#include "game.h"
+#include "scripteditor.h"
 
 using namespace theme;
 
 namespace {
 
-enum class Screen { Hub, Board, Map };
+enum class Screen { Hub, Board, Map, Script, Play };
+Screen playBack = Screen::Hub;     // a dónde se vuelve al salir de Probar
 Screen screen = Screen::Hub;
 
 // ---------- proyectos ----------
@@ -50,11 +54,16 @@ enum class Tool { Paint, Hand, Eraser, Select } tool = Tool::Paint;
 RayHit hoverHit;
 bool painting = false;
 Cell lastPainted{9999, 9999, 9999};
+int lockY = 0;
+bool strokeUndo = false;   // el trazo ya guardó su paso de deshacer
 float orbitX = 0, orbitY = 0;
 bool orbiting = false, panning = false;
 int selectedObject = -1;
 float panelH = 210;
-bool settingsOpen = false;
+bool settingsOpen = false, dataOpen = false, hudOpen = false;
+int hudDrag = -1;
+float hudOffX = 0, hudOffY = 0;
+std::map<int, std::string> valueBuf;   // lo escrito en los valores de las variables
 struct Snapshot { std::map<Cell, std::string> blocks; std::vector<Object> objects; };
 std::vector<Snapshot> undoStack, redoStack;
 
@@ -134,6 +143,48 @@ void openScene(const std::string& id) {
 void save() {
     if (saveProject(cur)) { ui::toast("Guardado"); dirtyProject = false; }
     else ui::toast("No se pudo guardar");
+}
+
+// el modo Probar: el juego de verdad, con sus bloques
+void startPlay(const std::string& sceneId) {
+    if (dirtyProject || cur.dir.empty()) save();
+    ui::blurFields();
+    playBack = screen;
+    game::start(cur, sceneId);
+    screen = Screen::Play;
+}
+
+// cambiar el nombre de una variable también lo cambia en los bloques y en la UI
+void renameInBlocks(std::vector<Block>& body, const std::string& from, const std::string& to) {
+    for (Block& b : body) {
+        if (const blocks::Def* d = blocks::find(b.op)) {
+            const std::string types = d->types;
+            for (size_t i = 0; i < b.args.size() && i < types.size(); i++) {
+                if ((types[i] == 'V' || types[i] == 'N') && b.args[i] == from) b.args[i] = to;
+                if (types[i] == 'T') {
+                    size_t at = 0;
+                    while ((at = b.args[i].find("{" + from + "}", at)) != std::string::npos) { b.args[i].replace(at, from.size() + 2, "{" + to + "}"); at += to.size() + 2; }
+                }
+            }
+        }
+        renameInBlocks(b.kids, from, to);
+    }
+}
+void renameVar(const std::string& from, const std::string& to) {
+    if (from.empty() || from == to) return;
+    for (Asset& a : cur.assets) for (Script& sc : a.scripts) {
+        if (sc.event == "every") { if (!sc.args.empty() && sc.args[0] == from) sc.args[0] = to; }
+        renameInBlocks(sc.body, from, to);
+    }
+    for (HudItem& h : cur.hud) {
+        size_t at = 0;
+        while ((at = h.text.find("{" + from + "}", at)) != std::string::npos) { h.text.replace(at, from.size() + 2, "{" + to + "}"); at += to.size() + 2; }
+    }
+}
+std::string fmtValue(double v) {
+    char b[32];
+    if (std::fabs(v - std::round(v)) < 1e-9) std::snprintf(b, sizeof b, "%.0f", v); else std::snprintf(b, sizeof b, "%g", v);
+    return b;
 }
 
 void pushUndo() {
@@ -263,7 +314,7 @@ void drawHub(float W, float H) {
             gfx::text(X + CW - 380, y + 44, fmtDate(p.updated), dim(), gfx::S16);
             const float bx = X + CW - 160;
             if (ui::iconButton(bx, y + 34, 44, "i_folder", card2())) plat::openFolder(p.dir);
-            if (ui::iconButton(bx + 52, y + 34, 44, "i_play", card2())) ui::toast("El modo Probar llega en la etapa 2");
+            if (ui::iconButton(bx + 52, y + 34, 44, "i_play", card2())) { openProject(p); startPlay(cur.startScene); playBack = Screen::Hub; return; }
             if (ui::iconButton(bx + 104, y + 34, 44, "i_trash", card2())) {
                 const std::string dir = p.dir, name = p.name;
                 ask("¿Borrar \"" + name + "\"?", "La carpeta va a la papelera (se puede recuperar).", "Borrar", [dir, name] {
@@ -443,7 +494,7 @@ void drawBoard(float W, float H) {
     }
     // botones del costado y de abajo, como en Forja 2D
     if (ui::sideButton(W - 74, H * 0.4f - 64, 60, 60, "i_gear", "Ajustes")) ui::toast("Ajustes del juego: pronto");
-    if (ui::sideButton(W - 74, H * 0.4f + 4, 60, 60, "i_play", "Probar")) ui::toast("El modo Probar llega en la etapa 2");
+    if (ui::sideButton(W - 74, H * 0.4f + 4, 60, 60, "i_play", "Probar")) { startPlay(cur.startScene); return; }
     if (ui::button(12, H - 58, 170, 46, "Eliminar juego", red(), black(), "i_close")) {
         ask("¿Eliminar \"" + cur.name + "\"?", "La carpeta va a la papelera (se puede recuperar).", "Eliminar", [] {
             if (plat::moveToTrash(cur.dir)) { ui::toast("\"" + cur.name + "\" se fue a la papelera"); screen = Screen::Hub; hubLoaded = false; }
@@ -467,18 +518,18 @@ void placeAt(const RayHit& h) {
     if (!s || !h.hit) return;
     const Asset* a = cur.asset(selAsset);
     if (tool == Tool::Eraser) {
-        if (h.objectIndex >= 0) { pushUndo(); s->objects.erase(s->objects.begin() + h.objectIndex); selectedObject = -1; return; }
-        if (!h.ground && s->blocks.count(h.cell)) { pushUndo(); s->blocks.erase(h.cell); world::markDirty(s); }
+        if (h.objectIndex >= 0) { if (!strokeUndo) pushUndo(); s->objects.erase(s->objects.begin() + h.objectIndex); selectedObject = -1; return; }
+        if (!h.ground && s->blocks.count(h.cell)) { if (!strokeUndo) pushUndo(); s->blocks.erase(h.cell); world::markDirty(s); }
         return;
     }
     if (!a) return;
     if (a->kind == Kind::Tile) {
         if (s->blocks.count(h.place) && s->blocks[h.place] == a->id) return;
-        pushUndo();
+        if (!strokeUndo) pushUndo();
         s->blocks[h.place] = a->id;
         world::markDirty(s);
     } else {
-        pushUndo();
+        if (!strokeUndo) pushUndo();
         Object o;
         o.id = newId(); o.asset = a->id;
         o.pos = V3(h.place.x + 0.5f, (float)h.place.y, h.place.z + 0.5f);
@@ -516,7 +567,7 @@ void drawMap(float W, float H) {
     }
 
     // ----- el 3D -----
-    const bool overView = ui::hover(vx, vy, vw - 86, vh) && !settingsOpen;
+    const bool overView = ui::hover(vx, vy, vw - 86, vh) && !settingsOpen && !dataOpen && !hudOpen;
     hoverHit = RayHit();
     if (overView && !orbiting && !panning) {
         const bool wantObjects = tool == Tool::Eraser || tool == Tool::Select;
@@ -532,16 +583,35 @@ void drawMap(float W, float H) {
         const bool panBtn = in.pressed[2] || (in.pressed[0] && tool == Tool::Hand && in.shift);
         if (rotateBtn) { orbiting = true; orbitX = in.mx; orbitY = in.my; }
         if (panBtn) { panning = true; orbitX = in.mx; orbitY = in.my; }
-        if (in.pressed[0] && (tool == Tool::Paint || tool == Tool::Eraser)) { painting = true; lastPainted = {9999, 9999, 9999}; }
+        if (in.pressed[0] && (tool == Tool::Paint || tool == Tool::Eraser) && hoverHit.hit) {
+            // un toque = un bloque (o un objeto); arrastrando se pinta solo en ese mismo piso
+            pushUndo();
+            strokeUndo = true;
+            placeAt(hoverHit);
+            const Asset* a = cur.asset(selAsset);
+            painting = tool == Tool::Eraser ? !hoverHit.ground && hoverHit.objectIndex < 0 : (a && a->kind == Kind::Tile);
+            lockY = tool == Tool::Eraser ? hoverHit.cell.y : hoverHit.place.y;
+            lastPainted = tool == Tool::Eraser ? hoverHit.cell : hoverHit.place;
+        }
         if (in.pressed[0] && tool == Tool::Select) selectedObject = hoverHit.objectIndex;
     }
     if (painting) {
-        if (!in.down[0]) painting = false;
-        else if (hoverHit.hit) {
-            const Cell key = tool == Tool::Eraser ? hoverHit.cell : hoverHit.place;
-            const Asset* a = cur.asset(selAsset);
-            const bool once = tool == Tool::Paint && a && a->kind != Kind::Tile;   // los objetos se ponen de a uno
-            if (!(key == lastPainted) && !(once && lastPainted.x != 9999)) { placeAt(hoverHit); lastPainted = key; }
+        if (!in.down[0]) { painting = false; strokeUndo = false; }
+        else {
+            float px, pz;
+            const float planeY = tool == Tool::Eraser ? lockY + 1.0f : (float)lockY;
+            if (world::rayPlane(cam, in.mx, in.my, (int)vx, (int)vy, (int)vw, (int)vh, planeY, px, pz)) {
+                const Cell c{(int)std::floor(px), lockY, (int)std::floor(pz)};
+                if (!(c == lastPainted)) {
+                    lastPainted = c;
+                    if (tool == Tool::Eraser) {
+                        if (s.blocks.erase(c)) world::markDirty(&s);
+                    } else if (!s.blocks.count(c)) {
+                        s.blocks[c] = selAsset;
+                        world::markDirty(&s);
+                    }
+                }
+            }
         }
     }
     if (orbiting) {
@@ -576,15 +646,15 @@ void drawMap(float W, float H) {
     // ----- botones del costado -----
     const float bx = W - 74;
     float by = topH + 14;
-    if (ui::sideButton(bx, by, 60, 60, "i_gear", "Ajustes", mint(), settingsOpen)) settingsOpen = !settingsOpen;
+    if (ui::sideButton(bx, by, 60, 60, "i_gear", "Ajustes", mint(), settingsOpen)) { settingsOpen = !settingsOpen; dataOpen = hudOpen = false; }
     by += 68;
-    if (ui::sideButton(bx, by, 60, 60, "u_var", "Datos")) ui::toast("Datos (variables del juego): etapa 3");
+    if (ui::sideButton(bx, by, 60, 60, "u_var", "Datos", mint(), dataOpen)) { dataOpen = !dataOpen; settingsOpen = hudOpen = false; }
     by += 68;
-    if (ui::sideButton(bx, by, 60, 60, "u_ui", "UI")) ui::toast("Interfaz del juego (HUD, menús): etapa 3");
+    if (ui::sideButton(bx, by, 60, 60, "u_ui", "UI", mint(), hudOpen)) { hudOpen = !hudOpen; settingsOpen = dataOpen = false; }
     by += 68;
     if (ui::sideButton(bx, by, 60, 60, "i_save", "Guardar")) save();
     by += 68;
-    if (ui::sideButton(bx, by, 60, 60, "i_play", "Probar")) { save(); ui::toast("El modo Probar llega en la etapa 2"); }
+    if (ui::sideButton(bx, by, 60, 60, "i_play", "Probar")) { startPlay(curScene); return; }
 
     // ----- capa y herramientas (abajo de la vista) -----
     const float chipW = gfx::textWidth("Capa principal", gfx::S14) + 50;
@@ -624,6 +694,112 @@ void drawMap(float W, float H) {
         if (ui::button(px + 18, py + ph - 52, pw - 36, 40, "Listo", mint(), black())) settingsOpen = false;
     }
 
+    // ----- Datos: las variables del juego -----
+    if (dataOpen) {
+        const float pw = 420, rowH = 54;
+        const float ph = 150 + cur.vars.size() * rowH + 64, px = W - 86 - pw - 10, py = topH + 14;
+        ui::useMouse();
+        gfx::shadowRect(px, py, pw, ph, 16);
+        gfx::rect(px, py, pw, ph, sheet(), 16, 3, black());
+        gfx::icon("u_var", px + 16, py + 14, 34);
+        gfx::text(px + 58, py + 18, "Datos del juego", txt(), gfx::S19, true);
+        gfx::text(px + 18, py + 60, "Números que el juego recuerda: monedas, vidas...", dim(), gfx::S14);
+        gfx::text(px + 18, py + 80, "Se usan en los bloques y en la UI con {nombre}.", dim(), gfx::S14);
+        gfx::text(px + 18, py + 112, "Nombre", dim(), gfx::S14);
+        gfx::text(px + 250, py + 112, "Empieza en", dim(), gfx::S14);
+        int removeAt = -1;
+        for (size_t i = 0; i < cur.vars.size(); i++) {
+            Var& v = cur.vars[i];
+            const float ry = py + 134 + i * rowH;
+            const std::string before = v.name;
+            if (ui::textField("varname" + std::to_string(i), px + 18, ry, 220, 42, v.name, "nombre")) {
+                std::string clean;
+                for (char c : v.name) if (c != '{' && c != '}') clean += c;
+                v.name = clean;
+                renameVar(before, v.name);
+                dirtyProject = true;
+            }
+            const std::string vid = "varval" + std::to_string(i);
+            if (!ui::fieldFocused(vid)) valueBuf[(int)i] = fmtValue(v.value);
+            if (ui::textField(vid, px + 250, ry, 100, 42, valueBuf[(int)i], "0")) {
+                std::string t = valueBuf[(int)i];
+                std::replace(t.begin(), t.end(), ',', '.');
+                v.value = std::atof(t.c_str());
+                dirtyProject = true;
+            }
+            if (ui::iconButton(px + pw - 60, ry, 42, "i_trash", card())) removeAt = (int)i;
+        }
+        if (removeAt >= 0) { cur.vars.erase(cur.vars.begin() + removeAt); valueBuf.clear(); ui::blurFields(); dirtyProject = true; }
+        if (ui::button(px + 18, py + ph - 56, pw - 36, 42, "Nueva variable", hex(0x6CEB9A), black(), "i_plus")) {
+            std::string n = "variable";
+            for (int k = 2; cur.var(n); k++) n = "variable" + std::to_string(k);
+            cur.vars.push_back({n, 0});
+            dirtyProject = true;
+        }
+    }
+
+    // ----- UI: lo que se ve encima del juego -----
+    if (hudOpen) {
+        // se ve encima del mapa y se puede mover arrastrando
+        std::map<std::string, double> vals;
+        for (const Var& v : cur.vars) vals[v.name] = v.value;
+        gfx::rect(vx, vy, vw, vh, Col(0, 0, 0, 0), 0, 3, blue());
+        for (size_t i = 0; i < cur.hud.size(); i++) {
+            HudItem& h = cur.hud[i];
+            const std::string text = game::fillText(h.text, vals);
+            float hx, hy, hw, hh;
+            game::hudItemBox(h, text, vx, vy, vw, vh, hx, hy, hw, hh);
+            const bool over = ui::hover(hx, hy, hw, hh) && in.mx < W - 86 - 430;
+            game::drawHudItem(h, text, vx, vy, vw, vh, over || hudDrag == (int)i);
+            if (over && in.pressed[0] && hudDrag < 0) { hudDrag = (int)i; hudOffX = in.mx - hx; hudOffY = in.my - hy; }
+        }
+        if (hudDrag >= 0 && hudDrag < (int)cur.hud.size()) {
+            ui::useMouse();
+            if (!in.down[0]) hudDrag = -1;
+            else {
+                HudItem& h = cur.hud[hudDrag];
+                h.fx = std::clamp((in.mx - hudOffX - vx) / vw, 0.f, 0.95f);
+                h.fy = std::clamp((in.my - hudOffY - vy) / vh, 0.f, 0.93f);
+                dirtyProject = true;
+            }
+        } else hudDrag = -1;
+
+        const float pw = 420, rowH = 56;
+        const float ph = 150 + cur.hud.size() * rowH + 64, px = W - 86 - pw - 10, py = topH + 14;
+        if (ui::hover(px, py, pw, ph)) ui::useMouse();
+        gfx::shadowRect(px, py, pw, ph, 16);
+        gfx::rect(px, py, pw, ph, sheet(), 16, 3, black());
+        gfx::icon("u_ui", px + 16, py + 14, 34);
+        gfx::text(px + 58, py + 18, "Interfaz del juego", txt(), gfx::S19, true);
+        gfx::text(px + 18, py + 60, "Escribe {monedas} para mostrar una variable.", dim(), gfx::S14);
+        gfx::text(px + 18, py + 80, "Arrastra los textos sobre el mapa para moverlos.", dim(), gfx::S14);
+        gfx::text(px + 18, py + 112, "Dibujo (toca para cambiar)   Texto", dim(), gfx::S14);
+        int removeAt = -1;
+        for (size_t i = 0; i < cur.hud.size(); i++) {
+            HudItem& h = cur.hud[i];
+            const float ry = py + 134 + i * rowH;
+            gfx::rect(px + 18, ry, 46, 46, card(), 9, 2, black());
+            if (!h.art.empty()) gfx::art(gfx::artIndex(h.art), px + 23, ry + 5, 36, 36);
+            else gfx::textCentered(px + 41, ry + 23, "—", dim(), gfx::S16);
+            if (ui::clicked(px + 18, ry, 46, 46)) {
+                // pasa al siguiente dibujo (y al final, sin dibujo)
+                int k = h.art.empty() ? 0 : gfx::artIndex(h.art) + 1;
+                h.art = k < gfx::artCount() ? gfx::artName(k) : "";
+                dirtyProject = true;
+            }
+            if (ui::textField("hudtext" + std::to_string(i), px + 74, ry + 2, pw - 150, 42, h.text, "texto")) dirtyProject = true;
+            if (ui::iconButton(px + pw - 62, ry + 2, 42, "i_trash", card())) removeAt = (int)i;
+        }
+        if (removeAt >= 0) { cur.hud.erase(cur.hud.begin() + removeAt); ui::blurFields(); dirtyProject = true; }
+        if (ui::button(px + 18, py + ph - 56, pw - 36, 42, "Añadir texto", hex(0x6CEB9A), black(), "i_plus")) {
+            HudItem h;
+            h.text = cur.vars.empty() ? "Hola" : cur.vars.back().name + ": {" + cur.vars.back().name + "}";
+            h.fx = 0.4f; h.fy = 0.05f;
+            cur.hud.push_back(h);
+            dirtyProject = true;
+        }
+    }
+
     // ----- panel de recursos abajo (Tile, Deco, Actor, Prop, Item, Weapon) -----
     gfx::rect(0, panelTop, W, panelH, black());
     gfx::rect(0, panelTop, W, 1, hex(0x2A2A2E));
@@ -642,7 +818,7 @@ void drawMap(float W, float H) {
     }
     float cx = 8;
     const float cy = panelTop + 90, cs = 92;
-    if (ui::clicked(cx, cy, cs, cs)) ui::toast("Agregar recursos (dibujar o importar tus modelos): etapa 2");
+    if (ui::clicked(cx, cy, cs, cs)) ui::toast("Agregar recursos (dibujar o importar tus modelos): etapa 4");
     gfx::rect(cx, cy, cs, cs, blue(), 8);
     gfx::icon("i_pencil", cx + 26, cy + 14, 40);
     gfx::textCentered(cx + cs * 0.5f, cy + cs - 20, "Añadir", Col(1, 1, 1), gfx::S16);
@@ -654,12 +830,17 @@ void drawMap(float W, float H) {
         gfx::art(gfx::artIndex(a.art), cx + 14, cy + 10, cs - 28, cs - 28);
         gfx::rect(cx + cs - 32, cy + cs - 32, 28, 28, blue(), 5, 2, black());
         gfx::icon("i_gear", cx + cs - 29, cy + cs - 29, 22);
+        if (!a.scripts.empty()) {
+            // cuántos grupos de bloques tiene
+            gfx::rect(cx + 4, cy + 4, 26, 26, hex(0xFFC93C), 13, 2, black());
+            gfx::textCentered(cx + 17, cy + 17, std::to_string(a.scripts.size()), black(), gfx::S14, true);
+        }
         if (ui::hover(cx, cy, cs, cs)) {
             const float tw = gfx::textWidth(a.name, gfx::S14) + 16;
             gfx::rect(cx + (cs - tw) * 0.5f, cy - 30, tw, 26, sheet(), 6, 1.5f, black());
             gfx::text(cx + (cs - tw) * 0.5f + 8, cy - 26, a.name, txt(), gfx::S14);
         }
-        if (ui::clicked(cx + cs - 32, cy + cs - 32, 28, 28)) ui::toast("Editar \"" + a.name + "\": etapa 2");
+        if (ui::clicked(cx + cs - 32, cy + cs - 32, 28, 28)) { scripteditor::open(a.id); screen = Screen::Script; return; }
         else if (ui::clicked(cx, cy, cs, cs)) { selAsset = a.id; tool = Tool::Paint; }
         cx += cs + 12;
     }
@@ -676,6 +857,15 @@ void editor::frame(int w, int h) {
         case Screen::Hub: drawHub(W, H); break;
         case Screen::Board: drawBoard(W, H); break;
         case Screen::Map: drawMap(W, H); break;
+        case Screen::Script: {
+            const auto r = scripteditor::frame(cur, W, H, dirtyProject);
+            if (r == scripteditor::Close) { save(); screen = Screen::Map; }
+            else if (r == scripteditor::Play) startPlay(curScene);
+            break;
+        }
+        case Screen::Play:
+            if (!game::frame(W, H, ui::input())) { screen = playBack; if (screen == Screen::Hub) hubLoaded = false; }
+            break;
     }
     ui::setBlocked(false);
     drawConfirm(W, H);
@@ -683,7 +873,7 @@ void editor::frame(int w, int h) {
 }
 
 bool editor::wantsQuit() {
-    if (dirtyProject && screen != Screen::Hub) save();
+    if (dirtyProject && screen != Screen::Hub && screen != Screen::Play) save();
     return true;
 }
 
@@ -692,14 +882,23 @@ void editor::debugOpen(const std::string& what) {
     loadHub();
     if (what == "nuevo") { newOpen = true; newName = "Mi juego 1"; newTpl = 0; }
     if (what == "tarjetas") hubCards = true;
-    if ((what == "tablero" || what == "mapa" || what == "rpg" || what == "primera") && !hubProjects.empty()) {
+    std::string w = what;
+    const bool play = w.rfind("jugar", 0) == 0;
+    if (w == "bloques" || w == "datos" || w == "ui" || w == "jugar") w = "mapa";
+    if (w == "jugar_rpg") w = "rpg";
+    if (w == "jugar_primera") w = "primera";
+    if ((w == "tablero" || w == "mapa" || w == "rpg" || w == "primera") && !hubProjects.empty()) {
         Project* pick = &hubProjects[0];
         for (Project& p : hubProjects) {
-            if (what == "rpg" && p.templateId.rfind("rpg", 0) == 0) pick = &p;
-            if (what == "primera" && p.templateId.rfind("primera", 0) == 0) pick = &p;
-            if (what == "mapa" && p.templateId.rfind("plataformas", 0) == 0) pick = &p;
+            if (w == "rpg" && p.templateId.rfind("rpg", 0) == 0) pick = &p;
+            if (w == "primera" && p.templateId.rfind("primera", 0) == 0) pick = &p;
+            if (w == "mapa" && p.templateId.rfind("plataformas", 0) == 0) pick = &p;
         }
         openProject(*pick);
-        if (what != "tablero") openScene(cur.startScene);
+        if (w != "tablero") openScene(cur.startScene);
     }
+    if (what == "bloques") { scripteditor::open("aldeano"); screen = Screen::Script; }
+    if (what == "datos") dataOpen = true;
+    if (what == "ui") hudOpen = true;
+    if (play) startPlay(curScene);
 }

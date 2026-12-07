@@ -4,7 +4,7 @@ project(Forja3D CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(SOURCES src/main.cpp src/glapi.cpp src/gfx.cpp src/ui.cpp src/world.cpp src/editor.cpp src/project.cpp src/json.cpp)
+set(SOURCES src/main.cpp src/glapi.cpp src/gfx.cpp src/ui.cpp src/world.cpp src/editor.cpp src/project.cpp src/json.cpp src/blocks.cpp src/game.cpp src/scripteditor.cpp)
 
 if(WIN32)
     add_executable(Forja3D WIN32 ${SOURCES} src/plat_win.cpp src/forja3d.rc)

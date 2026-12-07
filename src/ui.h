@@ -57,6 +57,8 @@ bool tab(float x, float y, const std::string& label, bool on, float& outW);
 // campo de texto de una línea; devuelve true cuando cambió
 bool textField(const std::string& id, float x, float y, float w, float h, std::string& value, const std::string& hint = "");
 bool anyFieldFocused();
+void focusField(const std::string& id);   // pone el cursor en ese campo (al tocar una casilla de un bloque)
+bool fieldFocused(const std::string& id);
 void blurFields();
 
 // aviso abajo (como el toast de Forja 2D)

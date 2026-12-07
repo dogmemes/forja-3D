@@ -11,7 +11,7 @@
 <p align="center"><img src="docs/editor-mapa.png" alt="El editor de mapas de Forja 3D" width="90%"></p>
 
 > [!NOTE]
-> Forja 3D va por la **etapa 1**: se ve y se usa como Forja 2D, y ya se arman mapas en 3D. Probar el juego, los bloques de programación y tus modelos llegan en las siguientes etapas.
+> Forja 3D va por la **etapa 3**: se arman mapas en 3D, se **prueban jugando** y se programan con **Bloques de Forja**, con Datos (variables) y la interfaz del juego. Tus modelos 3D llegan en la etapa 4.
 
 ## Descargar
 En [Actions](https://github.com/dogmemes/forja-3D/actions/workflows/windows.yml), abre la última compilación con ✅ y descarga **Forja3D-Windows**. Es un solo `Forja3D.exe`, no se instala.
@@ -35,12 +35,24 @@ Como en Forja 2D: abajo el panel **Tile / Deco / Actor / Prop / Item / Weapon**,
 
 **Controles:** clic izquierdo pinta · clic derecho y arrastrar gira · rueda acerca · WASD/flechas mueven · Q/E bajan y suben · Ctrl+Z / Ctrl+Y / Ctrl+S.
 
+### Bloques de Forja
+Toca el engranaje de cualquier recurso (héroe, slime, moneda...) y programa con bloques: a la izquierda las categorías **Eventos, Movimiento, Control, Datos, Apariencia y Escena**; arrastra un bloque amarillo de evento a la hoja y pega debajo lo que quieres que haga. Para borrar, arrastra el bloque de vuelta a la izquierda.
+<p align="center"><img src="docs/bloques.png" alt="Bloques de Forja" width="90%"></p>
+
+### Datos y UI
+**Datos**: las variables del juego (monedas, vidas, puntos...) con su valor inicial. **UI**: lo que se ve encima del juego, un dibujo y un texto como `{monedas}`; se arrastran sobre el mapa para acomodarlos.
+<p align="center"><img src="docs/datos.png" alt="Datos" width="45%"> <img src="docs/ui.png" alt="UI" width="45%"></p>
+
+### Probar
+El juego funcionando: plataformas 3D (pisa a los enemigos, junta monedas, llega a la bandera), primera persona y vista desde arriba. Flechas o WASD caminan, Espacio salta, X dispara, Esc sale.
+<p align="center"><img src="docs/jugar.png" alt="Jugando" width="45%"> <img src="docs/jugar-primera.png" alt="Primera persona" width="45%"></p>
+
 ## Etapas
 | Etapa | Qué trae |
 |---|---|
-| **1 (lista)** | Pantallas como Forja 2D (proyectos, nuevo proyecto, tablero, editor), mapas de bloques en 3D, actores y objetos, deshacer, guardar |
-| 2 | **Probar**: jugar plataformas 3D, primera persona y vista desde arriba, con jugador, enemigos, monedas, vida y meta |
-| 3 | **Bloques de Forja** para programar, Datos (variables) e interfaz del juego (HUD, menús) |
+| 1 ✅ | Pantallas como Forja 2D (proyectos, nuevo proyecto, tablero, editor), mapas de bloques en 3D, actores y objetos, deshacer, guardar |
+| 2 ✅ | **Probar**: jugar plataformas 3D, primera persona y vista desde arriba, con jugador, enemigos, monedas, vida y meta |
+| 3 ✅ | **Bloques de Forja** para programar, Datos (variables) e interfaz del juego (HUD, menús) |
 | 4 | **Tus modelos** (.glb, .gltf, .obj) con texturas y animaciones; editor de objetos y de dibujos |
 | 5 | Luces y sombras de verdad, agua, partículas, cielo, sonido |
 | 6 | Exportar tu juego a .exe, y más |

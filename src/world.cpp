@@ -258,7 +258,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
             if (!a || a->kind == Kind::Deco) continue;
             const float gy = groundUnder(s, o.pos.x, o.pos.y + 0.5f, o.pos.z) + 0.01f;
             if (gy < -999) continue;
-            const float r = 0.42f * a->size * std::max(0.35f, 1.f - (o.pos.y - gy) * 0.12f);
+            const float r = 0.42f * (o.size > 0 ? o.size : a->size) * std::max(0.35f, 1.f - (o.pos.y - gy) * 0.12f);
             const Col c = (int)i == selectedObject ? Col(0.1f, 0.65f, 1.f, 1) : Col(1, 1, 1, 1);
             const V3 c0(o.pos.x - r, gy, o.pos.z - r), c1(o.pos.x + r, gy, o.pos.z + r);
             q.push_back({c0.x, gy, c0.z, 0, 1, 0, 0, 0, c.r, c.g, c.b, 1}); q.push_back({c1.x, gy, c0.z, 0, 1, 0, 1, 0, c.r, c.g, c.b, 1});
@@ -285,11 +285,12 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
             const Asset* a = p.asset(o.asset);
             if (!a) continue;
             float u0, v0, u1, v1;
-            artUV(a->art, u0, v0, u1, v1);
-            const float hw = a->size * 0.5f, hh = a->size;
+            artUV(o.art.empty() ? a->art : o.art, u0, v0, u1, v1);
+            const float sz = o.size > 0 ? o.size : a->size;
+            const float hw = sz * 0.5f, hh = sz;
             const V3 b = o.pos;
             const V3 A = b - right * hw, B = b + right * hw, C = B + up * hh, D = A + up * hh;
-            const float k = (int)i == selectedObject ? 1.15f : 1.f;
+            const float k = ((int)i == selectedObject ? 1.15f : 1.f) * o.bright;
             const V vs[6] = {{A.x, A.y, A.z, 0, 0, 1, u0, v1, k, k, k, 1}, {B.x, B.y, B.z, 0, 0, 1, u1, v1, k, k, k, 1}, {C.x, C.y, C.z, 0, 0, 1, u1, v0, k, k, k, 1},
                              {A.x, A.y, A.z, 0, 0, 1, u0, v1, k, k, k, 1}, {C.x, C.y, C.z, 0, 0, 1, u1, v0, k, k, k, 1}, {D.x, D.y, D.z, 0, 0, 1, u0, v0, k, k, k, 1}};
             q.insert(q.end(), vs, vs + 6);
@@ -388,4 +389,17 @@ RayHit world::pick(const Project& p, const Scene& s, const Camera& cam, float mx
         }
     }
     return r;
+}
+
+bool world::rayPlane(const Camera& cam, float mx, float my, int x, int y, int w, int h, float planeY, float& outX, float& outZ) {
+    if (w <= 0 || h <= 0) return false;
+    const float nx = (mx - x) / w * 2 - 1, ny = 1 - (my - y) / h * 2;
+    const M4 inv = inverse(cam.proj((float)w / h) * cam.view());
+    const V3 a = mulPoint(inv, V3(nx, ny, -1)), b = mulPoint(inv, V3(nx, ny, 1));
+    const V3 d = norm(b - a);
+    if (std::fabs(d.y) < 1e-6f) return false;
+    const float t = (planeY - a.y) / d.y;
+    if (t <= 0 || t > 500) return false;
+    outX = a.x + d.x * t; outZ = a.z + d.z * t;
+    return true;
 }

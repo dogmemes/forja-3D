@@ -86,6 +86,8 @@ bool ui::tab(float x, float y, const std::string& label, bool on, float& outW) {
 
 bool ui::anyFieldFocused() { return !focused.empty(); }
 void ui::blurFields() { focused.clear(); }
+void ui::focusField(const std::string& id) { focused = id; caret = std::string::npos; blinkStart = plat::now(); }
+bool ui::fieldFocused(const std::string& id) { return focused == id; }
 
 bool ui::textField(const std::string& id, float x, float y, float w, float h, std::string& value, const std::string& hint) {
     const bool isFocused = focused == id;

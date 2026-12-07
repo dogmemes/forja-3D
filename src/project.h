@@ -13,11 +13,25 @@ const char* kindName(Kind k);          // "Tile", "Deco"...
 const char* kindKey(Kind k);           // "tile", "deco"...
 Kind kindFromKey(const std::string& k);
 
+// ---------- Bloques de Forja (la programación con bloques) ----------
+struct Block {
+    std::string op;                    // "walk", "say", "if"... (ver blocks.h)
+    std::vector<std::string> args;     // lo escrito en las casillas blancas
+    std::vector<Block> kids;           // lo de adentro (Repetir, Si, Por siempre)
+};
+struct Script {
+    std::string event = "start";       // el bloque amarillo de arriba
+    std::vector<std::string> args;
+    std::vector<Block> body;
+    float x = 40, y = 40;              // dónde está en la hoja de bloques
+};
+
 struct Asset {
     std::string id, name, art;         // art = nombre del dibujo (pasto, heroe...)
     Kind kind = Kind::Tile;
     std::string team;                  // actores: jugador, enemigo, npc
     float size = 1.0f;                 // alto en bloques
+    std::vector<Script> scripts;       // sus bloques
 };
 
 struct Cell {
@@ -30,7 +44,16 @@ struct Object {
     std::string id, asset;
     V3 pos;                            // los pies (centro abajo)
     float rotY = 0;
+    // solo mientras se juega (no se guarda)
+    std::string art;                   // dibujo cambiado con "Cambiar dibujo"
+    float size = 0;                    // 0 = el del recurso
+    float bright = 1;
 };
+
+// Datos: las variables del juego (monedas, vidas...)
+struct Var { std::string name; double value = 0; };
+// UI: lo que se ve encima del juego (un dibujo y un texto, como "{monedas}")
+struct HudItem { std::string art, text; float fx = 0.02f, fy = 0.03f; };
 
 struct Scene {
     std::string id, name;
@@ -45,9 +68,13 @@ struct Project {
     std::vector<Asset> assets;
     std::vector<Scene> scenes;
     std::string startScene;
+    std::vector<Var> vars;
+    std::vector<HudItem> hud;
     long long updated = 0;
 
     const Asset* asset(const std::string& id) const;
+    Asset* assetMut(const std::string& id);
+    Var* var(const std::string& name);
     Scene* scene(const std::string& id);
     Json toJson() const;
     static Project fromJson(const Json& j);

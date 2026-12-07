@@ -29,5 +29,7 @@ void markDirty(const Scene* s = nullptr);                       // los bloques c
 void draw(const Project& p, const Scene& s, const Camera& cam, int x, int y, int w, int h, int winH,
           const RayHit* hover, const std::string& placingAsset, bool showGrid, int selectedObject);
 // rayo desde un punto de la pantalla dentro del rectángulo de la vista
+// dónde cruza el rayo del mouse el plano horizontal y = planeY (para pintar arrastrando en un mismo piso)
+bool rayPlane(const Camera& cam, float mx, float my, int x, int y, int w, int h, float planeY, float& outX, float& outZ);
 RayHit pick(const Project& p, const Scene& s, const Camera& cam, float mx, float my, int x, int y, int w, int h, bool objects);
 }

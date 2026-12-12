@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <vector>
 #include "gfx.h"
 #include "glapi.h"
 #include "model.h"
+#include "files.h"
+#include "imagedec.h"
 #include "plat.h"
 
 V3 Camera::eye() const {
@@ -23,16 +26,35 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNor;
 layout(location=2) in vec2 aUV;
 layout(location=3) in vec4 aCol;
+layout(location=4) in vec4 aJoint;
+layout(location=5) in vec4 aWeight;
 uniform mat4 uVP;
+uniform mat4 uModel;
+uniform int uSkinned;
+uniform sampler2D uBones;
+uniform vec4 uTint;
 uniform mat4 uLVP;
 uniform int uWave;
 uniform float uTime;
 out vec3 vNor; out vec2 vUV; out vec4 vCol; out vec3 vPos; out vec4 vLPos;
+mat4 bone(float i) {
+    int r = int(i + 0.5);
+    return mat4(texelFetch(uBones, ivec2(0, r), 0), texelFetch(uBones, ivec2(1, r), 0), texelFetch(uBones, ivec2(2, r), 0), texelFetch(uBones, ivec2(3, r), 0));
+}
 void main() {
-    vec3 p = aPos;
+    vec4 q = vec4(aPos, 1.0);
+    vec3 nn = aNor;
+    if (uSkinned == 1) {
+        // los huesos se calculan acá, en la tarjeta de video
+        float ws = aWeight.x + aWeight.y + aWeight.z + aWeight.w;
+        mat4 sk = bone(aJoint.x) * aWeight.x + bone(aJoint.y) * aWeight.y + bone(aJoint.z) * aWeight.z + bone(aJoint.w) * aWeight.w;
+        if (ws > 0.0001) sk = sk * (1.0 / ws); else sk = bone(0.0);
+        q = sk * q; nn = mat3(sk) * nn;
+    } else { q = uModel * q; nn = mat3(uModel) * nn; }
+    vec3 p = q.xyz;
     if (uWave == 1 && aNor.y > 0.5) p.y += sin(p.x * 1.7 + uTime * 2.0) * 0.04 + cos(p.z * 1.3 + uTime * 1.6) * 0.04;
     gl_Position = uVP * vec4(p, 1.0);
-    vNor = aNor; vUV = aUV; vCol = aCol; vPos = p;
+    vNor = nn; vUV = aUV; vCol = aCol * uTint; vPos = p;
     vLPos = uLVP * vec4(p, 1.0);
 })";
 
@@ -82,11 +104,15 @@ void main() {
 
 using V = MVert;
 
-GLuint prog = 0, vao = 0, vbo = 0, whiteTex = 0, blobTex = 0, shadowFbo = 0, shadowTex = 0;
+GLuint prog = 0, vao = 0, vbo = 0, whiteTex = 0, blobTex = 0, shadowFbo = 0, shadowTex = 0, boneTex = 0;
+GLint uModelL, uSkinnedL, uBonesL, uTintL;
+const int MAXBONES = 1024;
 GLint uVP, uTex, uLit, uCam, uFog, uFogFar, uLVP, uShadow, uShadowOn, uSun, uSunCol, uAmb, uNL, uPL, uPLc, uWave, uTime;
 const int SM = 2048;
 // una malla por escena (la del editor y las de las miniaturas): bloques y agua aparte
-struct Mesh { GLuint vao = 0, vbo = 0, wvao = 0, wvbo = 0; size_t count = 0, wcount = 0, blocks = (size_t)-1; bool dirty = true; };
+struct Group { std::string tex; size_t first = 0, count = 0; };   // caras con tu textura
+struct Mesh { GLuint vao = 0, vbo = 0, wvao = 0, wvbo = 0; size_t count = 0, wcount = 0, blocks = (size_t)-1; bool dirty = true; std::vector<Group> groups; };
+std::map<std::string, GLuint> tileTex;
 std::map<const Scene*, Mesh> meshes;
 const std::vector<world::Particle>* particles = nullptr;
 bool boxOn = false, boxErase = false;
@@ -157,8 +183,31 @@ void upload(GLuint& va, GLuint& vb, const std::vector<V>& verts) {
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(V)), verts.data(), GL_STATIC_DRAW);
 }
 
+GLuint loadTileTex(const std::string& path) {
+    auto it = tileTex.find(path);
+    if (it != tileTex.end()) return it->second;
+    GLuint t = 0;
+    std::string bytes;
+    Image img;
+    if (files::read(path, bytes) && decodeImage(bytes, img)) {
+        glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D, t);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, img.w, img.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        const bool pixel = img.w <= 64 && img.h <= 64;   // pixel art: nítido
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, pixel ? GL_NEAREST_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, pixel ? GL_NEAREST : GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    }
+    tileTex[path] = t;
+    return t;
+}
+
 void buildMesh(const Project& p, const Scene& s, Mesh& m) {
     std::vector<V> verts, water;
+    std::map<std::string, std::vector<V>> custom;   // por textura
     verts.reserve(s.blocks.size() * 12);
     std::map<std::string, bool> isWater;
     auto wat = [&](const std::string& t) { auto it = isWater.find(t); if (it != isWater.end()) return it->second; return isWater[t] = waterTile(p, t); };
@@ -174,14 +223,36 @@ void buildMesh(const Project& p, const Scene& s, Mesh& m) {
             if (it == s.blocks.end() || (!w && wat(it->second))) mask |= 1 << f;
         }
         if (!mask) continue;
+        if (a && a->customTile()) {
+            // tu textura: arriba, lados y abajo
+            std::vector<V> tmp;
+            cube(tmp, (float)c.x, (float)c.y, (float)c.z, 1, 1, 1, "", mask, 1.f, false);
+            int fi = 0;
+            for (int f = 0; f < 6; f++) {
+                if (!(mask & (1 << f))) continue;
+                const std::string& rel = f == 2 && !a->textureTop.empty() ? a->textureTop : (f == 3 && !a->textureBottom.empty() ? a->textureBottom : a->texture);
+                auto& dst = custom[p.filePath(rel)];
+                const float U[6] = {0, 1, 1, 0, 1, 0}, Vv[6] = {1, 1, 0, 1, 0, 0};
+                for (int k = 0; k < 6; k++) { V v = tmp[fi * 6 + k]; v.u = U[k]; v.v = Vv[k]; dst.push_back(v); }
+                fi++;
+            }
+            continue;
+        }
         if (w) {
             const bool top = !s.blocks.count(nb[2]);
             cube(water, (float)c.x, (float)c.y, (float)c.z, 1, top ? 0.86f : 1.f, 1, art, mask, 0.72f, false);
         } else cube(verts, (float)c.x, (float)c.y, (float)c.z, 1, 1, 1, art, mask, 1.f, art == "pasto");
     }
+    m.groups.clear();
+    const size_t atlasCount = verts.size();
+    for (auto& [tex, vs] : custom) {
+        Group g; g.tex = tex; g.first = verts.size(); g.count = vs.size();
+        verts.insert(verts.end(), vs.begin(), vs.end());
+        m.groups.push_back(g);
+    }
     upload(m.vao, m.vbo, verts);
     upload(m.wvao, m.wvbo, water);
-    m.count = verts.size(); m.wcount = water.size(); m.blocks = s.blocks.size(); m.dirty = false;
+    m.count = atlasCount; m.wcount = water.size(); m.blocks = s.blocks.size(); m.dirty = false;
 }
 
 void drawStream(const std::vector<V>& verts, GLenum mode) {
@@ -199,9 +270,9 @@ float groundUnder(const Scene& s, float x, float y, float z) {
     return -1000;
 }
 
-GLuint texFor(const model::Batch& b) {
-    if (!b.model || b.tex < 0 || (size_t)b.tex >= b.model->texs.size()) return whiteTex;
-    model::Tex& t = const_cast<model::Tex&>(b.model->texs[b.tex]);
+GLuint texForModel(const model::Model* m, int tex) {
+    if (!m || tex < 0 || (size_t)tex >= m->texs.size()) return whiteTex;
+    model::Tex& t = const_cast<model::Tex&>(m->texs[tex]);
     if (!t.gl && t.img.w > 0) {
         glGenTextures(1, &t.gl);
         glBindTexture(GL_TEXTURE_2D, t.gl);
@@ -216,6 +287,109 @@ GLuint texFor(const model::Batch& b) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     }
     return t.gl ? t.gl : whiteTex;
+}
+
+void drawGroups(const Mesh& mesh) {
+    for (const Group& g : mesh.groups) {
+        const GLuint t = loadTileTex(g.tex);
+        glBindTexture(GL_TEXTURE_2D, t ? t : whiteTex);
+        glBindVertexArray(mesh.vao);
+        glDrawArrays(GL_TRIANGLES, (GLint)g.first, (GLsizei)g.count);
+    }
+    glBindTexture(GL_TEXTURE_2D, gfx::artAtlasTexture());
+}
+
+// ---------- modelos en la tarjeta de video: se suben una vez, los huesos se mueven en el shader ----------
+struct GVert { MVert v; float j[4], w[4]; };
+struct GPrim { GLuint vao = 0, vbo = 0; GLsizei count = 0; bool skinned = false; };
+std::map<const model::Prim*, GPrim> gprims;
+
+GPrim& gpuPrim(const model::Prim& p) {
+    GPrim& g = gprims[&p];
+    if (g.vao) return g;
+    std::vector<GVert> vs(p.verts.size());
+    g.skinned = p.joints.size() == p.verts.size() * 4 && !p.verts.empty();
+    for (size_t i = 0; i < p.verts.size(); i++) {
+        vs[i].v = p.verts[i];
+        for (int k = 0; k < 4; k++) {
+            vs[i].j[k] = g.skinned ? (float)p.joints[i * 4 + k] : 0.f;
+            vs[i].w[k] = g.skinned ? p.weights[i * 4 + k] : (k == 0 ? 1.f : 0.f);
+        }
+    }
+    glGenVertexArrays(1, &g.vao);
+    glGenBuffers(1, &g.vbo);
+    glBindVertexArray(g.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vs.size() * sizeof(GVert)), vs.data(), GL_STATIC_DRAW);
+    const GLsizei st = sizeof(GVert);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, st, (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, st, (void*)(3 * 4));
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, st, (void*)(6 * 4));
+    glEnableVertexAttribArray(3); glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, st, (void*)(8 * 4));
+    glEnableVertexAttribArray(4); glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, st, (void*)(12 * 4));
+    glEnableVertexAttribArray(5); glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, st, (void*)(16 * 4));
+    g.count = (GLsizei)vs.size();
+    return g;
+}
+
+// un modelo listo para dibujar en este cuadro
+struct ModelDraw {
+    const model::Model* m = nullptr;
+    M4 inst;                          // del modelo al mundo
+    std::vector<M4> nodes;            // pose de cada nodo (espacio del modelo)
+    std::vector<M4> rest;             // pose en reposo (para ragdoll)
+    const std::vector<M4>* skin = nullptr;
+    float tint = 1;
+};
+
+void drawModels(const std::vector<ModelDraw>& list) {
+    M4 id;
+    std::vector<float> bones;
+    for (const ModelDraw& d : list) {
+        const model::Model& m = *d.m;
+        for (size_t ni = 0; ni < m.nodes.size(); ni++) {
+            const model::Node& nd = m.nodes[ni];
+            if (nd.mesh < 0 || (size_t)nd.mesh >= m.meshes.size()) continue;
+            const model::Skin* sk = nd.skin >= 0 && (size_t)nd.skin < m.skins.size() ? &m.skins[nd.skin] : nullptr;
+            bool bonesReady = false;
+            for (const model::Prim& p : m.meshes[nd.mesh]) {
+                GPrim& g = gpuPrim(p);
+                if (!g.count) continue;
+                if (sk && g.skinned) {
+                    if (!bonesReady) {
+                        const size_t nb = std::min(sk->joints.size(), (size_t)MAXBONES);
+                        bones.assign(nb * 16, 0.f);
+                        for (size_t k = 0; k < nb; k++) {
+                            const int j = sk->joints[k];
+                            const bool okj = j >= 0 && (size_t)j < m.nodes.size();
+                            const M4 b = okj ? (d.skin ? (*d.skin)[j] * d.rest[j] : d.inst * d.nodes[j]) * sk->inv[k] : d.inst;
+                            std::memcpy(&bones[k * 16], b.m, 64);
+                        }
+                        glActiveTexture(GL_TEXTURE2);
+                        glBindTexture(GL_TEXTURE_2D, boneTex);
+                        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, (GLsizei)nb, GL_RGBA, GL_FLOAT, bones.data());
+                        glActiveTexture(GL_TEXTURE0);
+                        bonesReady = true;
+                    }
+                    glUniform1i(uSkinnedL, 1);
+                } else {
+                    const M4 mm = d.skin ? (*d.skin)[ni] * d.rest[ni] : d.inst * d.nodes[ni];
+                    glUniformMatrix4fv(uModelL, 1, GL_FALSE, mm.m);
+                    glUniform1i(uSkinnedL, 0);
+                }
+                const model::Mat* mt = p.mat >= 0 && (size_t)p.mat < m.mats.size() ? &m.mats[p.mat] : nullptr;
+                const float c[4] = {mt ? mt->col[0] * d.tint : d.tint, mt ? mt->col[1] * d.tint : d.tint, mt ? mt->col[2] * d.tint : d.tint, mt ? mt->col[3] : 1.f};
+                glUniform4f(uTintL, c[0], c[1], c[2], c[3]);
+                glBindTexture(GL_TEXTURE_2D, texForModel(&m, mt ? mt->tex : -1));
+                glBindVertexArray(g.vao);
+                glDrawArrays(GL_TRIANGLES, 0, g.count);
+            }
+        }
+    }
+    glUniform1i(uSkinnedL, 0);
+    glUniformMatrix4fv(uModelL, 1, GL_FALSE, id.m);
+    glUniform4f(uTintL, 1, 1, 1, 1);
 }
 
 M4 ortho(float l, float r, float b, float t, float n, float f) {
@@ -233,12 +407,6 @@ Light lightFor(const Scene& s) {
     return {norm(V3(0.45f, 0.85f, 0.35f)), Col(0.48f, 0.46f, 0.42f), Col(0.60f, 0.61f, 0.64f), 1.f, Col(1, 1, 1)};
 }
 
-void drawModels(const std::vector<model::Batch>& batches) {
-    for (const model::Batch& b : batches) {
-        glBindTexture(GL_TEXTURE_2D, texFor(b));
-        drawStream(b.verts, GL_TRIANGLES);
-    }
-}
 }  // namespace
 
 void world::setBoxPreview(bool on, Cell a, Cell b, bool erase) { boxOn = on; boxA = a; boxB = b; boxErase = erase; }
@@ -257,6 +425,13 @@ bool world::init() {
     uVP = U("uVP"); uTex = U("uTex"); uLit = U("uLit"); uCam = U("uCam"); uFog = U("uFog"); uFogFar = U("uFogFar");
     uLVP = U("uLVP"); uShadow = U("uShadow"); uShadowOn = U("uShadowOn"); uSun = U("uSun"); uSunCol = U("uSunCol"); uAmb = U("uAmb");
     uNL = U("uNL"); uPL = U("uPL"); uPLc = U("uPLc"); uWave = U("uWave"); uTime = U("uTime");
+    uModelL = U("uModel"); uSkinnedL = U("uSkinned"); uBonesL = U("uBones"); uTintL = U("uTint");
+    // la textura con las matrices de los huesos (4 pixeles por hueso)
+    glGenTextures(1, &boneTex);
+    glBindTexture(GL_TEXTURE_2D, boneTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, MAXBONES, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo); setupVao(vao, vbo);
     const unsigned char white[4] = {255, 255, 255, 255};
     glGenTextures(1, &whiteTex);
@@ -320,7 +495,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
     const float now = (float)plat::now();
 
     // los modelos 3D de este cuadro (con su animación)
-    std::vector<model::Batch> batches;
+    std::vector<ModelDraw> models;
     std::vector<bool> isModel(s.objects.size(), false);
     for (size_t i = 0; i < s.objects.size(); i++) {
         const Object& o = s.objects[i];
@@ -329,15 +504,23 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         const model::Model& m = model::get(p.modelPath(*a));
         if (!m.ok) continue;
         isModel[i] = true;
-        int anim = o.anim;
-        float t = o.animTime;
-        if (anim == -2) {
-            anim = model::findAnim(m, "quieto");
-            if (anim < 0) anim = model::findAnim(m, "idle");
-            t = now;
+        model::Pose ps;
+        ps.anim = o.anim; ps.time = o.animTime; ps.anim2 = o.anim2; ps.time2 = o.animTime2; ps.blend = o.blend;
+        if (ps.anim == -2) {
+            ps.anim = model::findAnim(m, "quieto");
+            if (ps.anim < 0) ps.anim = model::findAnim(m, "idle");
+            ps.time = now; ps.blend = 0;
         }
-        const float k = ((int)i == selectedObject ? 1.25f : 1.f) * o.bright;
-        model::build(m, anim, t, o.pos, o.rotY, (o.size > 0 ? o.size : a->size) * o.scale, k, batches);
+        ModelDraw d;
+        d.m = &m;
+        const M4 fit = model::fit(m, (o.size > 0 ? o.size : a->size) * o.scale);
+        d.inst = o.hasXform ? o.xform * fit : translate(o.pos) * rotY(o.rotY) * fit;
+        d.tint = ((int)i == selectedObject ? 1.25f : 1.f) * o.bright;
+        if (o.nodeSkin) {
+            d.skin = o.nodeSkin;
+            model::pose(m, model::Pose(), d.rest);
+        } else model::pose(m, ps, d.nodes);
+        models.push_back(std::move(d));
     }
 
     // luces de las antorchas
@@ -355,6 +538,13 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
     glUseProgram(prog);
     glUniform1i(uTex, 0);
     glUniform1i(uShadow, 1);
+    glUniform1i(uBonesL, 2);
+    {
+        M4 id;
+        glUniformMatrix4fv(uModelL, 1, GL_FALSE, id.m);
+        glUniform1i(uSkinnedL, 0);
+        glUniform4f(uTintL, 1, 1, 1, 1);
+    }
     glUniform1i(uWave, 0);
     glUniform1f(uTime, now);
     glUniform3f(uSun, L.sun.x, L.sun.y, L.sun.z);
@@ -389,7 +579,8 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         glBindTexture(GL_TEXTURE_2D, gfx::artAtlasTexture());
         glBindVertexArray(mesh.vao);
         glDrawArrays(GL_TRIANGLES, 0, (GLsizei)mesh.count);
-        drawModels(batches);
+        drawGroups(mesh);
+        drawModels(models);
         glDisable(GL_POLYGON_OFFSET_FILL);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
@@ -454,10 +645,11 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
     glCullFace(GL_BACK);
     glBindVertexArray(mesh.vao);
     glDrawArrays(GL_TRIANGLES, 0, (GLsizei)mesh.count);
+    drawGroups(mesh);
     glDisable(GL_CULL_FACE);
 
     // tus modelos
-    drawModels(batches);
+    drawModels(models);
 
     // grilla en el suelo (y = 0) alrededor del centro de la cámara
     if (showGrid) {
@@ -485,7 +677,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         for (size_t i = 0; i < s.objects.size(); i++) {
             const Object& o = s.objects[i];
             const Asset* a = p.asset(o.asset);
-            if (!a || a->kind == Kind::Deco || (isModel[i] && shadows)) continue;
+            if (!a || a->kind == Kind::Deco || (isModel[i] && shadows) || o.nodeSkin) continue;
             const float gy = groundUnder(s, o.pos.x, o.pos.y + 0.5f, o.pos.z) + 0.01f;
             if (gy < -999) continue;
             const float r = 0.42f * (o.size > 0 ? o.size : a->size) * o.scale * std::max(0.35f, 1.f - (o.pos.y - gy) * 0.12f);
@@ -509,7 +701,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
         const V3 look = norm(cam.target - eye);
         const V3 right = norm(cross(look, V3(0, 1, 0)));
         const V3 up = norm(cross(right, look));
-        std::vector<V> q;
+        std::vector<V> q, boxes;
         for (size_t i = 0; i < s.objects.size(); i++) {
             const Object& o = s.objects[i];
             const Asset* a = p.asset(o.asset);
@@ -517,6 +709,23 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
             float u0, v0, u1, v1;
             artUV(o.art.empty() ? a->art : o.art, u0, v0, u1, v1);
             const float sz = (o.size > 0 ? o.size : a->size) * o.scale;
+            if (o.hasXform || a->physics == "caja") {
+                // una caja de verdad, con el dibujo en sus 6 caras (y gira con la física)
+                const M4 M = o.hasXform ? o.xform : translate(o.pos) * rotY(o.rotY);
+                std::vector<V> c;
+                cube(c, -sz * 0.5f, 0, -sz * 0.5f, sz, sz, sz, o.art.empty() ? a->art : o.art, 63, 1.f, false);
+                const float k = ((int)i == selectedObject ? 1.15f : 1.f) * o.bright;
+                for (V& v : c) {
+                    const V3 pp(M.at(0, 0) * v.x + M.at(0, 1) * v.y + M.at(0, 2) * v.z + M.at(0, 3), M.at(1, 0) * v.x + M.at(1, 1) * v.y + M.at(1, 2) * v.z + M.at(1, 3),
+                                M.at(2, 0) * v.x + M.at(2, 1) * v.y + M.at(2, 2) * v.z + M.at(2, 3));
+                    const V3 nn(M.at(0, 0) * v.nx + M.at(0, 1) * v.ny + M.at(0, 2) * v.nz, M.at(1, 0) * v.nx + M.at(1, 1) * v.ny + M.at(1, 2) * v.nz,
+                                M.at(2, 0) * v.nx + M.at(2, 1) * v.ny + M.at(2, 2) * v.nz);
+                    v.x = pp.x; v.y = pp.y; v.z = pp.z; v.nx = nn.x; v.ny = nn.y; v.nz = nn.z;
+                    v.r = v.g = v.b = k;
+                }
+                boxes.insert(boxes.end(), c.begin(), c.end());
+                continue;
+            }
             const float hw = sz * 0.5f, hh = sz;
             const V3 b = o.pos;
             const V3 A = b - right * hw, B = b + right * hw, C = B + up * hh, D = A + up * hh;
@@ -526,6 +735,7 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
             q.insert(q.end(), vs, vs + 6);
         }
         drawStream(q, GL_TRIANGLES);
+        if (!boxes.empty()) { glUniform1i(uLit, 1); drawStream(boxes, GL_TRIANGLES); }
     }
 
     // lo que se va a poner (o borrar) bajo el mouse
@@ -605,7 +815,24 @@ void world::draw(const Project& p, const Scene& s, const Camera& cam, int x, int
     glViewport(0, 0, gfx::pixelW(), gfx::pixelH());
 }
 
+unsigned world::tileTexture(const std::string& fullPath) { return fullPath.empty() ? 0 : loadTileTex(fullPath); }
+void world::forgetTexture(const std::string& fullPath) { tileTex.erase(fullPath); markDirty(); }
+
 void world::drawAssetThumb(const Project& p, const Asset& a, float x, float y, float size, unsigned bg) {
+    if (a.customTile()) {
+        // un cubo de verdad con tu textura
+        static std::map<std::string, Scene> cubes;
+        static Project tp;
+        tp.dir = p.dir;
+        tp.assets.assign(1, a);
+        Scene& sc = cubes[a.id];
+        sc.sky = bg; sc.shadows = false; sc.light = "dia";
+        if (sc.blocks.size() != 1 || sc.blocks.begin()->second != a.id) { sc.blocks.clear(); sc.blocks[{0, 0, 0}] = a.id; markDirty(&sc); }
+        Camera c;
+        c.target = V3(0.5f, 0.5f, 0.5f); c.dist = 2.9f; c.yaw = -0.62f; c.pitch = 0.5f; c.fov = 0.75f;
+        world::draw(tp, sc, c, (int)x, (int)y, (int)size, (int)size, gfx::viewH(), nullptr, "", false, -1);
+        return;
+    }
     if (!a.model.empty() && model::get(p.modelPath(a)).ok) {
         static std::map<std::string, Scene> scenes;
         static Project tp;   // un proyecto chiquito solo con este recurso (sirve aunque aún no esté en el juego)

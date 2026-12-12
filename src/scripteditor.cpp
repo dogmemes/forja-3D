@@ -253,6 +253,29 @@ void drawPalette(float H, Asset& a) {
 
 void scripteditor::showProps(bool on) { propsOpen = on; }
 
+bool scripteditor::texSlot(Project& p, const char* label, std::string& rel, float x, float y, float size, bool optional) {
+    bool changed = false;
+    const bool over = ui::hover(x, y, size, size);
+    gfx::rect(x, y, size, size, card(), 10, over ? 3.f : 2.f, over ? blue() : black());
+    const unsigned t = rel.empty() ? 0 : world::tileTexture(p.filePath(rel));
+    if (t) gfx::image(t, x + 4, y + 4, size - 8, size - 8);
+    else gfx::icon("i_plus", x + size * 0.5f - 14, y + size * 0.5f - 14, 28, optional ? dim() : txt());
+    gfx::textCentered(x + size * 0.5f, y + size + 14, rel.empty() && optional ? std::string(label) + " (igual)" : label, dim(), gfx::S14);
+    if (ui::clicked(x, y, size, size)) {
+        const std::string f = plat::pickFile("Elige una imagen para el tile", "Imágenes (*.png, *.jpg)", "*.png;*.jpg;*.jpeg");
+        if (!f.empty()) {
+            if (p.dir.empty()) ui::toast("Guarda el proyecto primero");
+            else {
+                std::string r, err;
+                if (packager::importTexture(p, f, r, err)) { rel = r; world::forgetTexture(p.filePath(r)); changed = true; }
+                else ui::toast(err);
+            }
+        }
+    }
+    if (optional && !rel.empty() && ui::iconButton(x + size - 26, y - 8, 30, "i_close", red(), false, black())) { rel.clear(); changed = true; world::markDirty(); }
+    return changed;
+}
+
 void scripteditor::open(const std::string& id) {
     assetId = id;
     scrollX = 0; scrollY = 0;
@@ -419,6 +442,34 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
         };
         if (a.kind != Kind::Tile) stepper("Alto (en bloques)", a.size, 0.25f, 0.25f, 20.f, nullptr);
         stepper("Luz alrededor", a.light, 1.f, 0.f, 16.f, "no");
+        if (a.kind == Kind::Tile) {
+            gfx::text(px + 18, y + 6, "Tu textura (PNG o JPG)", dim(), gfx::S14);
+            y += 30;
+            const float ts = (pw - 36 - 24) / 3;
+            if (texSlot(p, "Arriba", a.textureTop, px + 18, y, ts, true)) { dirty = true; world::markDirty(); }
+            if (texSlot(p, "Lados", a.texture, px + 18 + ts + 12, y, ts, false)) { dirty = true; world::markDirty(); }
+            if (texSlot(p, "Abajo", a.textureBottom, px + 18 + (ts + 12) * 2, y, ts, true)) { dirty = true; world::markDirty(); }
+            y += ts + 34;
+            if (!a.texture.empty() && ui::button(px + 18, y, pw - 36, 38, "Volver al dibujo", card(), txt(), "", gfx::S14)) {
+                a.texture.clear(); a.textureTop.clear(); a.textureBottom.clear(); dirty = true; world::markDirty();
+            }
+            gfx::text(px + 18, y + 48, "Se ve nítida si es chica (16x16, 32x32) y suave si es grande.", dim(), gfx::S14);
+        }
+        if (a.kind != Kind::Tile && a.kind != Kind::Actor) {
+            // física: que ruede, se empuje y se apile
+            gfx::text(px + 18, y + 10, "Física", txt(), gfx::S16);
+            const char* opts[] = {"", "caja", "pelota"};
+            const char* names[] = {"No", "Caja", "Pelota"};
+            float fx = px + pw - 18;
+            for (int i = 2; i >= 0; i--) {
+                const float bw = gfx::textWidth(names[i], gfx::S14, true) + 24;
+                fx -= bw;
+                const bool on = a.physics == opts[i];
+                if (ui::button(fx, y + 2, bw, 36, names[i], on ? blue() : card(), on ? Col(1, 1, 1) : txt(), "", gfx::S14, true)) { a.physics = opts[i]; dirty = true; }
+                fx -= 6;
+            }
+            y += 50;
+        }
         if (a.kind != Kind::Tile) {
             gfx::text(px + 18, y + 6, "Modelo 3D", dim(), gfx::S14);
             gfx::text(px + 18, y + 26, a.model.empty() ? "Ninguno (usa su dibujo)" : gfx::ellipsize(files::baseName(a.model), pw - 36), txt(), gfx::S16);

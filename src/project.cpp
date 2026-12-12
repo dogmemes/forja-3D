@@ -55,6 +55,11 @@ std::string Project::modelPath(const Asset& a) const {
     return (dir.empty() ? std::string(".") : dir) + "/" + a.model;
 }
 
+std::string Project::filePath(const std::string& rel) const {
+    if (rel.empty()) return "";
+    return (dir.empty() ? std::string(".") : dir) + "/" + rel;
+}
+
 Var* Project::var(const std::string& name) {
     for (Var& v : vars) if (v.name == name) return &v;
     return nullptr;
@@ -104,6 +109,10 @@ Json Project::toJson() const {
         o["size"] = a.size;
         if (!a.model.empty()) o["model"] = a.model;
         if (a.light > 0) o["light"] = a.light;
+        if (!a.texture.empty()) o["tex"] = a.texture;
+        if (!a.physics.empty()) o["fisica"] = a.physics;
+        if (!a.textureTop.empty()) o["texTop"] = a.textureTop;
+        if (!a.textureBottom.empty()) o["texBottom"] = a.textureBottom;
         if (!a.scripts.empty()) {
             Json sc = Json::array();
             for (const Script& q : a.scripts) {
@@ -170,6 +179,8 @@ Project Project::fromJson(const Json& j) {
         a.id = o["id"].str(); a.name = o["name"].str(); a.kind = kindFromKey(o["kind"].str()); a.art = o["art"].str();
         a.team = o["team"].str(); a.size = (float)o["size"].num(1);
         a.model = o["model"].str(); a.light = (float)o["light"].num(0);
+        a.physics = o["fisica"].str();
+        a.texture = o["tex"].str(); a.textureTop = o["texTop"].str(); a.textureBottom = o["texBottom"].str();
         for (size_t k = 0; k < o["scripts"].size(); k++) {
             const Json& so = o["scripts"][k];
             Script q;
@@ -185,7 +196,7 @@ Project Project::fromJson(const Json& j) {
         Project t;
         defaultAssets(t);
         for (const Asset& a : t.assets)
-            if ((a.id == "agua" || a.id == "arena" || a.id == "piedra" || a.id == "antorcha" || a.id == "puerta" || a.id == "resorte" || a.id == "pinchos") && !p.asset(a.id)) p.assets.push_back(a);
+            if ((a.id == "agua" || a.id == "arena" || a.id == "piedra" || a.id == "antorcha" || a.id == "puerta" || a.id == "resorte" || a.id == "pinchos" || a.id == "caja" || a.id == "pelota") && !p.asset(a.id)) p.assets.push_back(a);
     }
     {
         const Json& g = j["juego"];
@@ -254,6 +265,10 @@ static void defaultAssets(Project& p) {
     add("puerta", "Puerta", Kind::Prop, "puerta", "", 1.6f);
     add("resorte", "Resorte", Kind::Prop, "resorte");
     add("pinchos", "Pinchos", Kind::Prop, "pinchos");
+    add("caja", "Caja", Kind::Prop, "caja", "", 0.9f);
+    p.assets.back().physics = "caja";
+    add("pelota", "Pelota", Kind::Prop, "pelota", "", 0.8f);
+    p.assets.back().physics = "pelota";
 }
 
 static void obj(Scene& s, const char* asset, float x, float y, float z) {
@@ -320,7 +335,7 @@ Project makeTemplate(const std::string& templateId, const std::string& version, 
             for (int i = 0; i < 4; i++) obj(s, "moneda", 8.f + i, 4, 0);
             for (int i = 0; i < 4; i++) obj(s, "moneda", 19.f + i, 5, 0);
             obj(s, "corazon", 31, 3, 0); obj(s, "bandera", 37, 1, 0);
-            obj(s, "resorte", 29, 1, 0); obj(s, "pinchos", 34, 1, -1); obj(s, "pinchos", 34, 1, 1);
+            obj(s, "resorte", 29, 1, 0); obj(s, "caja", 5, 1, -1); obj(s, "caja", 5, 2, -1); obj(s, "pelota", 8, 1, 1); obj(s, "pinchos", 34, 1, -1); obj(s, "pinchos", 34, 1, 1);
             obj(s, "arbusto", 4, 1, 2); obj(s, "arbusto", 17, 1, -2); obj(s, "arbusto", 33, 1, 2);
             obj(s, "nube", 6, 8, -4); obj(s, "nube", 18, 9, -5); obj(s, "nube", 30, 8, -4);
         } else obj(s, "heroe", 1, 1, 0);

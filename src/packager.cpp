@@ -8,6 +8,7 @@
 #include "files.h"
 #include "json.h"
 #include "model.h"
+#include "imagedec.h"
 #include "plat.h"
 
 namespace {
@@ -110,6 +111,19 @@ bool packager::importModel(Project& p, const std::string& src, std::string& rel,
     return true;
 }
 
+bool packager::importTexture(Project& p, const std::string& src, std::string& rel, std::string& err) {
+    std::string bytes;
+    if (!plat::readFile(src, bytes)) { err = "No se pudo leer la imagen"; return false; }
+    Image img;
+    std::string e;
+    if (!decodeImage(bytes, img, &e)) { err = e.empty() ? "Usa una imagen PNG o JPG" : e; return false; }
+    plat::makeDirs(p.dir + "/texturas");
+    const std::string base = files::baseName(src);
+    if (!plat::writeFile(p.dir + "/texturas/" + base, bytes)) { err = "No se pudo copiar al proyecto"; return false; }
+    rel = "texturas/" + base;
+    return true;
+}
+
 bool packager::exportGame(const Project& p, std::string& outFile, std::string& err) {
     std::string exe;
     if (!plat::readFile(plat::selfPath(), exe)) { err = "No se pudo leer Forja 3D"; return false; }
@@ -118,6 +132,11 @@ bool packager::exportGame(const Project& p, std::string& outFile, std::string& e
     std::map<std::string, std::string> entries;
     Project copy = p;
     entries["proyecto.forja3d"] = copy.toJson().dump();
+    for (const Asset& a : p.assets)
+        for (const std::string* t : {&a.texture, &a.textureTop, &a.textureBottom}) {
+            std::string b;
+            if (!t->empty() && plat::readFile(p.dir + "/" + *t, b)) entries[*t] = b;
+        }
     for (const Asset& a : p.assets) {
         if (a.model.empty()) continue;
         const std::string full = p.dir + "/" + a.model;

@@ -29,6 +29,7 @@ const std::vector<blocks::Def>& blocks::defs() {
         {"jump", 1, "Saltar con fuerza {}", "N", {"10"}},
         {"follow", 1, "Seguir al jugador velocidad {}", "N", {"2"}},
         {"face", 1, "Mirar al jugador", "", {}},
+        {"push", 1, "Empujar hacia {} fuerza {}", "DN", {"adelante", "8"}},
         {"turn", 1, "Girar {} grados", "N", {"90"}},
         {"moveby", 1, "Moverse {} bloques hacia {}", "ND", {"1", "arriba"}},
         {"goto", 1, "Ir a x {} y {} z {}", "NNN", {"0", "2", "0"}},
@@ -51,6 +52,7 @@ const std::vector<blocks::Def>& blocks::defs() {
         {"hide", 4, "Esconderse", "", {}},
         {"show", 4, "Mostrarse", "", {}},
         {"anim", 4, "Animar {}", "T", {"caminar"}},
+        {"ragdoll", 4, "Caer como muñeco (ragdoll)", "", {}},
         {"particles", 4, "Echar chispas {}", "P", {"amarillo"}},
         // Escena
         {"shoot", 5, "Disparar {}", "A", {"bola_fuego"}},

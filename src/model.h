@@ -49,7 +49,10 @@ const Model& get(const std::string& path);
 void forget(const std::string& path);
 int findAnim(const Model& m, const std::string& name);   // -1 si no hay; busca por parte del nombre
 
-// los triángulos del modelo en el mundo: alto `size`, pies en `pos`, girado `rotY`, en el momento `time` de la animación
-struct Batch { const Model* model = nullptr; int tex = -1; std::vector<MVert> verts; };
-void build(const Model& m, int anim, float time, V3 pos, float rotY, float size, float bright, std::vector<Batch>& out);
+// qué animación se ve: `anim` en el momento `time`, mezclada con `anim2` (peso `blend`, de 0 a 1) para pasar suave de una a otra
+struct Pose { int anim = -1; float time = 0; int anim2 = -1; float time2 = 0; float blend = 0; };
+// la matriz de cada nodo (en el espacio del modelo) para esa pose
+void pose(const Model& m, const Pose& ps, std::vector<M4>& world);
+// ajusta el modelo: alto = size, centrado, pies en y = 0
+M4 fit(const Model& m, float size);
 }

@@ -9,4 +9,6 @@ void open(const std::string& assetId);
 enum Result { Stay, Close, Play };
 Result frame(Project& p, float W, float H, bool& dirty);
 void showProps(bool on);
+// una casilla para elegir la textura de un tile (Arriba / Lados / Abajo); true si cambió
+bool texSlot(Project& p, const char* label, std::string& rel, float x, float y, float size, bool optional);
 }

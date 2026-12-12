@@ -7,6 +7,8 @@
 #include <set>
 #include "blocks.h"
 #include "model.h"
+#include "physics.h"
+#include <functional>
 #include "sound.h"
 #include "gfx.h"
 #include "plat.h"
@@ -40,6 +42,9 @@ struct Ent {
     std::vector<int> touching;
     std::string forceAnim;     // "Animar ..."
     bool swim = false;
+    int body = -1;                         // física (caja / pelota)
+    int anim = -1, prevAnim = -1;          // animación actual y la de antes (para mezclarlas)
+    double animStart = 0, prevStart = 0, fadeStart = -10;
 };
 
 // chispas, polvo, confeti
@@ -48,6 +53,22 @@ std::vector<Part> parts;
 std::vector<world::Particle> drawnParts;
 std::set<std::string> waterIds;
 bool standalone = false, paused = false;
+
+// ---------- física ----------
+phys::World PW;
+// un muñeco de trapo (ragdoll) hecho con los huesos de tu modelo, o un modelo sin huesos que cae como caja
+struct Rag {
+    int body = -1;
+    bool box = false;
+    std::string asset;
+    float size = 1;
+    const model::Model* m = nullptr;
+    M4 inst;
+    std::vector<M4> rest, skin;
+    std::vector<int> pOfNode;              // nodo -> punto del ragdoll (-1 si no tiene)
+    double born = 0;
+};
+std::vector<Rag> rags;
 
 Project P;
 Scene S;                       // la escena que se juega (copia: el editor no se toca)
@@ -201,12 +222,20 @@ void loadScene(const std::string& id) {
     for (const Asset& a : P.assets) if (a.kind == Kind::Tile && a.art == "agua") waterIds.insert(a.id);
     world::markDirty(&S);
     E.clear(); spawnQueue.clear();
+    PW.clear(); rags.clear();
+    PW.solid = [](int x, int y, int z) { return solid(x, y, z); };
     playerIdx = -1;
     for (const Object& o : sp->objects) {
         const Asset* a = P.asset(o.asset);
         if (!a) continue;
         E.push_back(makeEnt(a, o.pos));
-        E.back().size *= o.scale;
+        Ent& ne = E.back();
+        ne.size *= o.scale;
+        if (!a->physics.empty() && a->kind != Kind::Actor && a->kind != Kind::Tile) {
+            const float h = ne.size * 0.5f;
+            const V3 c = o.pos + V3(0, h, 0);
+            ne.body = a->physics == "pelota" ? PW.addBall(c, h, V3(0, 0, 0)) : PW.addBox(c, h, o.rotY, V3(0, 0, 0));
+        }
         if (E.back().player && playerIdx < 0) playerIdx = (int)E.size() - 1;
     }
     if (playerIdx >= 0) {
@@ -228,6 +257,7 @@ void loadScene(const std::string& id) {
 }
 
 void kill(int i);
+bool makeRagdoll(int i, V3 push);
 
 // ---------- Bloques de Forja ----------
 void trigger(Thread& th) {
@@ -315,6 +345,11 @@ bool exec(int i, Thread& th, const Block& b) {
     else if (op == "lose") state = State::Lost;
     else if (op == "scene") pendingScene = arg(0);
     else if (op == "anim") e.forceAnim = arg(0);
+    else if (op == "push") {
+        const V3 d = dirVec(arg(0)) * (float)num(arg(1));
+        if (e.body >= 0) PW.impulse(e.body, d); else { e.vel += d; e.knockUntil = T + 0.2; }
+    }
+    else if (op == "ragdoll") { if (makeRagdoll(i, e.face * 2.f + V3(0, 2, 0))) { kill(i); return true; } }
     else if (op == "particles") burst(e.pos + V3(0, e.size * 0.5f, 0), colorNamed(arg(0)), 24, 4.f);
     else if (op == "sound") sound::play(arg(0));
     else if (op == "daytime") S.light = arg(0) == "noche" || arg(0) == "tarde" ? arg(0) : "dia";
@@ -346,6 +381,135 @@ void fire(int i, const std::string& event, const std::string& param = "") {
         trigger(th);
         step(i, th);
     }
+}
+
+
+// ---------- ragdolls ----------
+M4 arc(V3 a, V3 b) {   // giro más corto de la dirección a a la b
+    a = norm(a); b = norm(b);
+    const V3 ax = cross(a, b);
+    const float s = len(ax), c = dot(a, b);
+    M4 r;
+    if (s < 1e-5f) {
+        if (c > 0) return r;
+        const V3 k = norm(std::fabs(a.x) < 0.9f ? cross(a, V3(1, 0, 0)) : cross(a, V3(0, 1, 0)));
+        r.at(0, 0) = 2 * k.x * k.x - 1; r.at(0, 1) = 2 * k.x * k.y; r.at(0, 2) = 2 * k.x * k.z;
+        r.at(1, 0) = 2 * k.x * k.y; r.at(1, 1) = 2 * k.y * k.y - 1; r.at(1, 2) = 2 * k.y * k.z;
+        r.at(2, 0) = 2 * k.x * k.z; r.at(2, 1) = 2 * k.y * k.z; r.at(2, 2) = 2 * k.z * k.z - 1;
+        return r;
+    }
+    const V3 k = ax * (1.f / s);
+    const float t = 1 - c;
+    r.at(0, 0) = t * k.x * k.x + c; r.at(0, 1) = t * k.x * k.y - s * k.z; r.at(0, 2) = t * k.x * k.z + s * k.y;
+    r.at(1, 0) = t * k.x * k.y + s * k.z; r.at(1, 1) = t * k.y * k.y + c; r.at(1, 2) = t * k.y * k.z - s * k.x;
+    r.at(2, 0) = t * k.x * k.z - s * k.y; r.at(2, 1) = t * k.y * k.z + s * k.x; r.at(2, 2) = t * k.z * k.z + c;
+    return r;
+}
+M4 frame(V3 u, V3 v) {
+    const V3 x = norm(u), z = norm(cross(u, v)), y = cross(z, x);
+    M4 m;
+    m.at(0, 0) = x.x; m.at(1, 0) = x.y; m.at(2, 0) = x.z;
+    m.at(0, 1) = y.x; m.at(1, 1) = y.y; m.at(2, 1) = y.z;
+    m.at(0, 2) = z.x; m.at(1, 2) = z.y; m.at(2, 2) = z.z;
+    return m;
+}
+M4 transposeR(const M4& m) { M4 r; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) r.at(i, j) = m.at(j, i); return r; }
+V3 pos3(const M4& m) { return V3(m.at(0, 3), m.at(1, 3), m.at(2, 3)); }
+
+void ragSkin(Rag& r) {
+    if (r.box) return;
+    const model::Model& m = *r.m;
+    const size_t n = m.nodes.size();
+    r.skin.assign(n, M4());
+    std::vector<M4> R(n);
+    std::vector<char> done(n, 0);
+    const phys::Body& b = PW.B[r.body];
+    auto cur = [&](int node) { return PW.P[b.first + r.pOfNode[node]].p; };
+    auto restP = [&](int node) { return pos3(r.inst * r.rest[node]); };
+    int rootJoint = -1;
+    std::function<void(int)> solve = [&](int i) {
+        if (done[i]) return;
+        const int par = m.nodes[i].parent;
+        if (par >= 0) solve(par);
+        M4 rot = par >= 0 ? R[par] : M4();
+        if (r.pOfNode[i] >= 0) {
+            if (rootJoint < 0) rootJoint = i;
+            std::vector<int> kids;
+            for (int k : m.nodes[i].kids) if (r.pOfNode[k] >= 0) kids.push_back(k);
+            const V3 ri = restP(i), ci = cur(i);
+            if (kids.size() >= 2) {
+                const V3 u0 = restP(kids[0]) - ri, v0 = restP(kids[1]) - ri, u1 = cur(kids[0]) - ci, v1 = cur(kids[1]) - ci;
+                if (len(cross(u0, v0)) > 1e-5f && len(cross(u1, v1)) > 1e-5f) rot = frame(u1, v1) * transposeR(frame(u0, v0));
+                else rot = arc(u0, u1);
+            } else if (kids.size() == 1) rot = arc(restP(kids[0]) - ri, cur(kids[0]) - ci);
+            r.skin[i] = translate(ci) * rot * translate(ri * -1.f) * r.inst;
+        } else r.skin[i] = par >= 0 ? r.skin[par] : M4();
+        R[i] = rot;
+        done[i] = 1;
+    };
+    for (size_t i = 0; i < n; i++) solve((int)i);
+    // los nodos de arriba que no son huesos siguen al primer hueso
+    if (rootJoint >= 0)
+        for (size_t i = 0; i < n; i++) {
+            int k = (int)i;
+            bool under = false;
+            while (k >= 0) { if (r.pOfNode[k] >= 0) { under = true; break; } k = m.nodes[k].parent; }
+            if (!under) r.skin[i] = r.skin[rootJoint];
+        }
+}
+
+// convierte a un personaje con modelo en ragdoll (o en caja que rueda si su modelo no tiene huesos)
+bool makeRagdoll(int i, V3 push) {
+    Ent& e = E[i];
+    if (!e.a || e.a->model.empty()) return false;
+    const model::Model& m = model::get(P.modelPath(*e.a));
+    if (!m.ok) return false;
+    Rag r;
+    r.asset = e.asset; r.size = e.size; r.m = &m; r.born = T;
+    const M4 fit = model::fit(m, e.size);
+    r.inst = translate(e.pos) * rotY(std::atan2(e.face.x, e.face.z)) * fit;
+    const V3 vel = V3(e.vel.x, std::max(e.vel.y, 0.f), e.vel.z) * 0.5f + push;
+    std::vector<bool> joint(m.nodes.size(), false);
+    for (const model::Skin& sk : m.skins) for (int j : sk.joints) if (j >= 0 && (size_t)j < joint.size()) joint[j] = true;
+    int nj = 0;
+    for (bool b : joint) nj += b;
+    if (nj < 2) {
+        // sin huesos: cae y rueda como una caja
+        r.box = true;
+        const float h = e.size * 0.4f;
+        r.body = PW.addBox(e.pos + V3(0, e.size * 0.5f, 0), h, std::atan2(e.face.x, e.face.z), vel);
+        r.inst = fit;
+    } else {
+        model::Pose ps; ps.anim = e.anim; ps.time = (float)(T - e.animStart);
+        std::vector<M4> now;
+        model::pose(m, ps, now);
+        model::pose(m, model::Pose(), r.rest);
+        r.pOfNode.assign(m.nodes.size(), -1);
+        std::vector<V3> pts;
+        for (size_t n = 0; n < m.nodes.size(); n++)
+            if (joint[n]) { r.pOfNode[n] = (int)pts.size(); pts.push_back(pos3(r.inst * now[n])); }
+        auto jointParent = [&](int n) { int k = m.nodes[n].parent; while (k >= 0 && !joint[k]) k = m.nodes[k].parent; return k; };
+        std::vector<std::pair<int, int>> rigid, soft;
+        std::map<int, std::vector<int>> kidsOf;
+        for (size_t n = 0; n < m.nodes.size(); n++) {
+            if (!joint[n]) continue;
+            const int pj = jointParent((int)n);
+            if (pj < 0) continue;
+            rigid.push_back({r.pOfNode[pj], r.pOfNode[n]});
+            kidsOf[pj].push_back((int)n);
+            const int gp = jointParent(pj);
+            if (gp >= 0) soft.push_back({r.pOfNode[gp], r.pOfNode[n]});
+        }
+        // hermanos (caderas, hombros) fijos entre ellos: así el torso no se dobla raro
+        for (auto& [par, ks] : kidsOf)
+            for (size_t a = 0; a < ks.size(); a++)
+                for (size_t b = a + 1; b < ks.size(); b++) rigid.push_back({r.pOfNode[ks[a]], r.pOfNode[ks[b]]});
+        r.body = PW.addRagdoll(pts, std::max(0.05f, e.size * 0.06f), rigid, soft, vel);
+    }
+    rags.push_back(r);
+    if (rags.size() > 12) { PW.remove(rags.front().body); rags.erase(rags.begin()); }
+    e.visible = false;   // se ve el ragdoll en su lugar
+    return true;
 }
 
 void kill(int i) {
@@ -499,6 +663,40 @@ void update(float dt, const ui::Input& in) {
         }
     }
 
+    // física: cajas, pelotas y ragdolls
+    PW.step(dt);
+    for (int i = 0; i < (int)E.size(); i++) {
+        Ent& e = E[i];
+        if (!e.alive) continue;
+        if (e.body >= 0 && e.body < (int)PW.B.size()) {
+            if (!PW.B[e.body].alive) { e.alive = false; continue; }
+            e.pos = PW.center(e.body) - V3(0, e.size * 0.5f, 0);
+            continue;
+        }
+        // los personajes empujan las cosas y se pueden parar encima
+        if (e.a && e.a->kind == Kind::Actor && e.visible) {
+            const float hw = halfW(e), h = height(e);
+            V3 push;
+            const float up = PW.pushOut(V3(e.pos.x - hw, e.pos.y, e.pos.z - hw), V3(e.pos.x + hw, e.pos.y + h, e.pos.z + hw), push);
+            if (up > 0 && e.vel.y <= 0.5f) { e.pos.y += up; e.vel.y = 0; e.ground = true; }
+            V3 np = e.pos + V3(push.x, 0, push.z);
+            if (!boxHits(np, hw, h)) e.pos = np;
+        }
+    }
+    // balas contra cajas y pelotas
+    for (int i = 0; i < (int)E.size(); i++) {
+        if (!E[i].alive || !E[i].projectile) continue;
+        for (int b = 0; b < (int)PW.B.size(); b++) {
+            if (!PW.B[b].alive) continue;
+            if (len(PW.center(b) - (E[i].pos + V3(0, E[i].size * 0.4f, 0))) < PW.B[b].half + 0.35f) {
+                PW.impulse(b, norm(E[i].vel) * 8.f + V3(0, 2, 0));
+                burst(E[i].pos, hex(0xFF9A3C), 10, 3.f);
+                kill(i);
+                break;
+            }
+        }
+    }
+
     // choques entre cosas: comportamientos de fábrica y "Al tocar"
     for (int i = 0; i < (int)E.size(); i++) {
         if (!E[i].alive) { E[i].touching.clear(); continue; }
@@ -525,6 +723,7 @@ void update(float dt, const ui::Input& in) {
             if (o.enemy) {
                 // en plataformas se pisa al enemigo cayendo encima
                 if (S.mode == "plataformas" && p.vel.y < 0 && p.pos.y > o.pos.y + height(o) * 0.45f) {
+                    { V3 d = o.pos - p.pos; d.y = 0; makeRagdoll(j, (len(d) > 0.01f ? norm(d) : V3(1, 0, 0)) * 3.f + V3(0, 2, 0)); }
                     kill(j); p.vel.y = 9;
                     sound::play("pisar");
                     burst(o.pos + V3(0, 0.3f, 0), hex(0xFFFFFF), 18, 3.5f);
@@ -566,6 +765,7 @@ void update(float dt, const ui::Input& in) {
             if (E[j].alive && E[j].enemy && overlap(E[i], E[j])) {
                 burst(E[j].pos + V3(0, 0.4f, 0), hex(0xFF9A3C), 26, 5.f);
                 sound::play("explosion");
+                makeRagdoll(j, norm(E[i].vel) * 7.f + V3(0, 3, 0));
                 kill(j); kill(i);
                 if (vars.count("puntos")) vars["puntos"] += 10;
                 break;
@@ -690,14 +890,21 @@ bool game::frame(float W, float H, const ui::Input& in) {
         if (plat::keyDown('E')) fpsYaw -= 2.2f * dt;
     }
 
+    // para las pruebas: el jugador cae como ragdoll al medio segundo
+    static const bool testRag = std::getenv("FORJA_RAGDOLL") != nullptr;
+    if (testRag && T > 0.5 && playerIdx >= 0 && E[playerIdx].visible && E[playerIdx].alive) {
+        if (makeRagdoll(playerIdx, V3(3, 5, 1))) E[playerIdx].alive = false;
+    }
     const State before = state;
     if (state == State::Playing && !paused) update(dt, in);
     if (state != before) {
         sound::play(state == State::Won ? "ganar" : "perder");
+        if (state == State::Lost && playerIdx >= 0 && E[playerIdx].visible) makeRagdoll(playerIdx, V3(0, 4, 0) - E[playerIdx].face * 2.f);
         if (state == State::Won && playerIdx >= 0)
             for (const char* c : {"amarillo", "rojo", "azul", "verde", "morado"}) burst(E[playerIdx].pos + V3(0, 1.5f, 0), colorNamed(c), 14, 6.f, 0.18f);
     }
-    // las partículas siguen aunque el juego termine
+    // las partículas y los ragdolls siguen aunque el juego termine
+    if (!paused && state != State::Playing) PW.step(dt);
     if (!paused) {
         for (Part& q : parts) { q.life -= dt; q.v.y -= 9.f * dt; q.p += q.v * dt; }
         parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Part& q) { return q.life <= 0; }), parts.end());
@@ -717,6 +924,12 @@ bool game::frame(float W, float H, const ui::Input& in) {
         if (e.player && T < e.hurtUntil && std::fmod(T, 0.2) < 0.1) continue;   // parpadea al recibir daño
         Object o;
         o.asset = e.asset; o.pos = e.pos; o.art = e.art; o.size = e.size;
+        if (e.body >= 0 && e.body < (int)PW.B.size()) {
+            // cajas (y modelos con física) giran de verdad; la pelota de dibujo se ve igual desde todos lados
+            if (PW.B[e.body].type == phys::Type::Box || !e.a->model.empty()) { o.hasXform = true; o.xform = PW.xform(e.body) * translate(V3(0, -e.size * 0.5f, 0)); }
+            S.objects.push_back(o);
+            continue;
+        }
         if (e.a && !e.a->model.empty()) {
             // tu modelo: mira hacia donde camina y elige su animación (caminar, saltar, quieto)
             o.rotY = std::atan2(e.face.x, e.face.z);
@@ -733,8 +946,24 @@ bool game::frame(float W, float H, const ui::Input& in) {
                 if (an < 0) for (const char* n : {"quieto", "idle"}) if ((an = model::findAnim(m, n)) >= 0) break;
                 if (an < 0 && !m.anims.empty() && moving) an = 0;
             }
-            o.anim = an; o.animTime = (float)T + i * 0.37f;
+            // pasar suave de una animación a otra (0,2 s)
+            Ent& me = E[i];
+            if (an != me.anim) {
+                me.prevAnim = me.anim; me.prevStart = me.animStart;
+                me.anim = an; me.animStart = T; me.fadeStart = T;
+            }
+            o.anim = me.anim; o.animTime = (float)(T - me.animStart);
+            o.anim2 = me.prevAnim; o.animTime2 = (float)(T - me.prevStart);
+            o.blend = (float)std::max(0.0, 1.0 - (T - me.fadeStart) / 0.2);
         }
+        S.objects.push_back(o);
+    }
+    for (Rag& r : rags) {
+        if (r.body < 0 || r.body >= (int)PW.B.size() || !PW.B[r.body].alive) continue;
+        Object o;
+        o.asset = r.asset; o.size = r.size;
+        if (r.box) { o.hasXform = true; o.xform = PW.xform(r.body) * translate(V3(0, -r.size * 0.5f, 0)); }
+        else { ragSkin(r); o.nodeSkin = &r.skin; }
         S.objects.push_back(o);
     }
     drawnParts.clear();

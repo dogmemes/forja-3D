@@ -287,7 +287,7 @@ void drawHub(float W, float H) {
         if (ui::clicked(12, ny, SW - 27, 44)) hubPage = i;
         ny += 50;
     }
-    gfx::text(20, H - 34, "Forja 3D · v1.1", dim(), gfx::S14);
+    gfx::text(20, H - 34, "Forja 3D · v1.2", dim(), gfx::S14);
 
     // contenido
     const float X = SW + 28, CW = W - X - 28;
@@ -317,7 +317,7 @@ void drawHub(float W, float H) {
         const float cw = std::min(CW, 760.f);
         gfx::rect(X, 84, cw, 400, sheet(), 16, 2.5f, black());
         gfx::logo(X + 26, 110, 110);
-        gfx::text(X + 160, 120, "Forja 3D 1.1", txt(), gfx::S32, true);
+        gfx::text(X + 160, 120, "Forja 3D 1.2", txt(), gfx::S32, true);
         gfx::text(X + 160, 166, "Hecho por alias", mint(), gfx::S19, true);
         const char* lines[] = {"El hermano en 3D de Forja 2D.",
                                "Todo el código es propio: C++ y OpenGL, sin motores ni librerías de otros.",
@@ -697,10 +697,10 @@ void placeAt(const RayHit& h) {
 // ---------- Añadir recurso: elegir un dibujo o traer tu modelo 3D ----------
 bool addOpen = false;
 Kind addKind = Kind::Deco;
-std::string addName, addArt = "arbusto", addModel, addTeam = "enemigo";
+std::string addName, addArt = "arbusto", addModel, addTeam = "enemigo", addTex, addTexTop, addTexBottom;
 
 void openAddAsset(Kind k) {
-    addOpen = true; addKind = k; addModel.clear(); addArt = k == Kind::Tile ? "piedra" : (k == Kind::Actor ? "slime" : "arbusto");
+    addOpen = true; addKind = k; addModel.clear(); addTex.clear(); addTexTop.clear(); addTexBottom.clear(); addArt = k == Kind::Tile ? "piedra" : (k == Kind::Actor ? "slime" : "arbusto");
     addName = std::string(kindName(k)) + " " + std::to_string(cur.assets.size() + 1);
     addTeam = "enemigo";
 }
@@ -744,7 +744,7 @@ void drawAddAsset(float W, float H) {
     // dos formas: dibujo o modelo
     const float cy = y + 222, ch = h - 222 - 84, cw = (w - 22 * 3) * 0.5f;
     const float lx = x + 22, rx = lx + cw + 22;
-    const bool usingModel = !addModel.empty();
+    const bool usingModel = !addModel.empty() || (addKind == Kind::Tile && !addTex.empty());
     gfx::rect(lx, cy, cw, ch, sheet(), 16, 3, !usingModel ? blue() : black());
     gfx::text(lx + 18, cy + 14, "Un dibujo", txt(), gfx::S19, true);
     gfx::text(lx + 18, cy + 42, "Se ve de frente, como en Forja 2D", dim(), gfx::S14);
@@ -755,15 +755,29 @@ void drawAddAsset(float W, float H) {
         const bool on = !usingModel && addArt == gfx::artName(i);
         gfx::rect(ax, ay, g - 8, g - 8, card(), 8, on ? 3.f : 0.f, blue());
         gfx::art(i, ax + 5, ay + 5, g - 18, g - 18);
-        if (ui::clicked(ax, ay, g - 8, g - 8)) { addArt = gfx::artName(i); addModel.clear(); }
+        if (ui::clicked(ax, ay, g - 8, g - 8)) { addArt = gfx::artName(i); addModel.clear(); addTex.clear(); addTexTop.clear(); addTexBottom.clear(); }
     }
     gfx::rect(rx, cy, cw, ch, sheet(), 16, 3, usingModel ? blue() : black());
     gfx::icon("i_box", rx + 18, cy + 14, 26);
     gfx::text(rx + 52, cy + 14, "Tu modelo 3D", txt(), gfx::S19, true);
     gfx::text(rx + 18, cy + 42, ".glb  .gltf  .obj · con texturas y animaciones", dim(), gfx::S14);
     if (addKind == Kind::Tile) {
-        gfx::textCentered(rx + cw * 0.5f, cy + ch * 0.5f, "Los tiles son cubos: elige un dibujo.", dim(), gfx::S16);
-        gfx::textCentered(rx + cw * 0.5f, cy + ch * 0.5f + 26, "Para modelos usa Deco, Actor, Prop...", dim(), gfx::S16);
+        // tiles: tu propia textura (arriba, lados, abajo) con un cubo de muestra
+        gfx::rect(rx + 3, cy + 10, cw - 6, 34, sheet());
+        gfx::icon("i_image", rx + 18, cy + 14, 26);
+        gfx::text(rx + 52, cy + 14, "Tu textura", txt(), gfx::S19, true);
+        gfx::rect(rx + 3, cy + 40, cw - 6, 22, sheet());
+        gfx::text(rx + 18, cy + 42, "PNG o JPG · arriba y abajo son opcionales", dim(), gfx::S14);
+        const float ts = std::min(84.f, (cw - 36 - 24) / 3);
+        const float sx = rx + (cw - ts * 3 - 24) * 0.5f, sy = cy + 76;
+        scripteditor::texSlot(cur, "Arriba", addTexTop, sx, sy, ts, true);
+        scripteditor::texSlot(cur, "Lados", addTex, sx + ts + 12, sy, ts, false);
+        scripteditor::texSlot(cur, "Abajo", addTexBottom, sx + (ts + 12) * 2, sy, ts, true);
+        const float ps = std::min(cw - 60, ch - (sy - cy) - ts - 50);
+        if (!addTex.empty() && ps > 40) {
+            Asset tmp; tmp.id = "#nuevotile"; tmp.kind = Kind::Tile; tmp.texture = addTex; tmp.textureTop = addTexTop; tmp.textureBottom = addTexBottom;
+            world::drawAssetThumb(cur, tmp, rx + (cw - ps) * 0.5f, sy + ts + 30, ps, 0x1C1C1E);
+        } else if (ps > 40) gfx::textCentered(rx + cw * 0.5f, sy + ts + 30 + ps * 0.5f, "Toca \"Lados\" para elegir la imagen", dim(), gfx::S16);
     } else {
         const float ps = std::min(cw - 36, ch - 150);
         gfx::rect(rx + (cw - ps) * 0.5f, cy + 70, ps, ps, card(), 12);
@@ -794,6 +808,7 @@ void drawAddAsset(float W, float H) {
         Asset a;
         a.id = newId(); a.name = addName.empty() ? "Recurso" : addName; a.kind = addKind;
         a.art = addArt; a.model = addKind == Kind::Tile ? "" : addModel;
+        if (addKind == Kind::Tile) { a.texture = addTex; a.textureTop = addTex.empty() ? "" : addTexTop; a.textureBottom = addTex.empty() ? "" : addTexBottom; }
         if (addKind == Kind::Actor) a.team = addTeam;
         if (a.art == "antorcha") a.light = 6;
         cur.assets.push_back(a);
@@ -1219,7 +1234,7 @@ void drawMap(float W, float H) {
         if (a.kind != panelKind) continue;
         const bool on = selAsset == a.id && tool == Tool::Paint;
         gfx::rect(cx, cy, cs, cs, hex(0x2C2C2F), 8, on ? 3.f : 0.f, blue());
-        if (a.model.empty()) gfx::art(gfx::artIndex(a.art), cx + 14, cy + 10, cs - 28, cs - 28);
+        if (a.model.empty() && !a.customTile()) gfx::art(gfx::artIndex(a.art), cx + 14, cy + 10, cs - 28, cs - 28);
         else world::drawAssetThumb(cur, a, cx + 3, cy + 3, cs - 6, 0x2C2C2F);
         gfx::rect(cx + cs - 32, cy + cs - 32, 28, 28, blue(), 5, 2, black());
         gfx::icon("i_gear", cx + cs - 29, cy + cs - 29, 22);
@@ -1311,12 +1326,17 @@ void editor::debugOpen(const std::string& what) {
         Asset arbol; arbol.id = "arbol"; arbol.name = "Árbol"; arbol.kind = Kind::Deco; arbol.art = "arbusto"; arbol.size = 3.2f;
         if (packager::importModel(cur, ej + "/arbol.obj", rel, err)) arbol.model = rel; else std::fprintf(stderr, "arbol: %s\n", err.c_str());
         cur.assets.push_back(robot); cur.assets.push_back(arbol);
+        Asset cr; cr.id = "cristal"; cr.name = "Cristal"; cr.kind = Kind::Tile; cr.art = "piedra";
+        if (packager::importTexture(cur, ej + "/cristal_lados.png", rel, err)) cr.texture = rel;
+        if (packager::importTexture(cur, ej + "/cristal_arriba.png", rel, err)) cr.textureTop = rel;
+        cur.assets.push_back(cr);
         Scene& s = *scene();
         for (Object& o : s.objects) if (o.asset == "heroe") o.asset = "robot";
         auto put = [&](const char* a, float x, float y, float z) { Object o; o.id = newId(); o.asset = a; o.pos = V3(x + 0.5f, y, z + 0.5f); s.objects.push_back(o); };
         put("arbol", 3, 1, -2); put("arbol", 6, 1, 2); put("arbol", 17, 1, -2); put("antorcha", 9, 1, 1); put("antorcha", 2, 1, 1);
         for (int x = 14; x <= 15; x++) for (int z = -2; z <= 2; z++) { s.blocks[{x, -1, z}] = "agua"; s.blocks[{x, -2, z}] = "arena"; }
         for (int z = -2; z <= 2; z++) s.blocks[{27, 0, z}] = "piedra";
+        for (int x = 4; x <= 6; x++) for (int y = 1; y <= 2; y++) s.blocks[{x, y, -4}] = "cristal";
         s.light = w == "jugar" ? "dia" : "tarde";
         if (std::getenv("FORJA_HORA")) s.light = std::getenv("FORJA_HORA");
         world::markDirty();

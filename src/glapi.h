@@ -64,6 +64,8 @@ typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; typedef unsigned char 
 #define GL_FRAMEBUFFER 0x8D40
 #define GL_RGB 0x1907
 #define GL_NONE 0
+#define GL_RGBA32F 0x8814
+#define GL_TEXTURE2 0x84C2
 #define GL_DEPTH_COMPONENT 0x1902
 #define GL_DEPTH_COMPONENT24 0x81A6
 #define GL_DEPTH_ATTACHMENT 0x8D00

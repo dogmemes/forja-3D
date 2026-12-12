@@ -102,3 +102,24 @@ with open(os.path.join(OUT, "robot.glb"), "wb") as f:
     f.write(struct.pack("<II", len(js), 0x4E4F534A)); f.write(js)
     f.write(struct.pack("<II", len(binary), 0x004E4942)); f.write(binary)
 print("ok")
+
+# ---------- texturas para un tile propio (lados y arriba) ----------
+import random
+random.seed(3)
+side = Image.new("RGB", (32, 32))
+for y in range(32):
+    for x in range(32):
+        row = y // 8
+        off = 8 if row % 2 else 0
+        edge = (y % 8 == 0) or ((x + off) % 16 == 0)
+        n = random.randint(-10, 10)
+        side.putpixel((x, y), (70, 70, 80) if edge else (150 + n, 92 + n, 210 + n))
+side.save(os.path.join(OUT, "cristal_lados.png"))
+top = Image.new("RGB", (32, 32))
+for y in range(32):
+    for x in range(32):
+        d = max(abs(x - 15.5), abs(y - 15.5))
+        n = random.randint(-8, 8)
+        top.putpixel((x, y), (70, 70, 80) if d > 14.5 else ((255, 220, 120) if d < 5 else (180 + n, 120 + n, 235 + n)))
+top.save(os.path.join(OUT, "cristal_arriba.png"))
+print("texturas ok")

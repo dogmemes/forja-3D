@@ -34,6 +34,10 @@ struct Asset {
     std::vector<Script> scripts;       // sus bloques
     std::string model;                 // tu modelo 3D (ruta dentro de la carpeta del proyecto, ej. "modelos/robot.glb")
     float light = 0;                   // da luz alrededor (bloques de radio), como la antorcha
+    // tiles con tu propia textura (rutas dentro del proyecto, ej. "texturas/ladrillo.png")
+    std::string texture, textureTop, textureBottom;
+    std::string physics;               // "", "caja" o "pelota": rueda, se empuja y se apila
+    bool customTile() const { return kind == Kind::Tile && !texture.empty(); }
 };
 
 struct Cell {
@@ -53,6 +57,11 @@ struct Object {
     float bright = 1;
     int anim = -2;                     // animación del modelo (-2 = la de quieto, -1 = ninguna)
     float animTime = 0;
+    int anim2 = -1;                    // la animación de antes (para pasar suave)
+    float animTime2 = 0, blend = 0;
+    const std::vector<M4>* nodeSkin = nullptr;   // ragdoll: dónde quedó cada hueso (del modelo en reposo al mundo)
+    bool hasXform = false;             // física: posición y giro completos (cajas que ruedan)
+    M4 xform;
 };
 
 // Ajustes del juego (en el tablero): cómo se mueve el jugador y la cámara
@@ -90,6 +99,7 @@ struct Project {
     Asset* assetMut(const std::string& id);
     Var* var(const std::string& name);
     std::string modelPath(const Asset& a) const;   // ruta completa del modelo (o "")
+    std::string filePath(const std::string& rel) const;   // ruta completa de un archivo del proyecto
     Scene* scene(const std::string& id);
     Json toJson() const;
     static Project fromJson(const Json& j);

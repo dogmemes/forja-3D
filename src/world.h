@@ -35,6 +35,8 @@ void draw(const Project& p, const Scene& s, const Camera& cam, int x, int y, int
 // rayo desde un punto de la pantalla dentro del rectángulo de la vista
 // dónde cruza el rayo del mouse el plano horizontal y = planeY (para pintar arrastrando en un mismo piso)
 bool rayPlane(const Camera& cam, float mx, float my, int x, int y, int w, int h, float planeY, float& outX, float& outZ);
+unsigned tileTexture(const std::string& fullPath);   // la textura de un tile tuyo (0 si no se pudo)
+void forgetTexture(const std::string& fullPath);   // para que se vuelva a leer
 // la miniatura de un recurso: su modelo 3D girando, o su dibujo
 void drawAssetThumb(const Project& p, const Asset& a, float x, float y, float size, unsigned bg);
 RayHit pick(const Project& p, const Scene& s, const Camera& cam, float mx, float my, int x, int y, int w, int h, bool objects);

@@ -415,44 +415,72 @@ bool loadGltf(model::Model& m, const std::string& path) {
     return true;
 }
 
-// la pose: matriz de cada nodo en el mundo del modelo
-void pose(const model::Model& m, int anim, float time, std::vector<M4>& world) {
+// los valores de una animación en un momento: mover / girar / escalar de cada nodo
+void sampleAnim(const model::Model& m, int anim, float time, std::vector<V3>& T, std::vector<std::array<float, 4>>& R, std::vector<V3>& S, std::vector<bool>& animated) {
     const size_t n = m.nodes.size();
-    std::vector<V3> T(n), S(n);
-    std::vector<std::array<float, 4>> R(n);
+    if (anim < 0 || (size_t)anim >= m.anims.size()) return;
+    const model::Anim& a = m.anims[anim];
+    const float t = a.length > 0 ? std::fmod(std::max(0.f, time), a.length) : 0;
+    for (const model::Chan& c : a.ch) {
+        if ((size_t)c.node >= n) continue;
+        animated[c.node] = true;
+        const int w = c.path == 1 ? 4 : 3;
+        size_t k = 0;
+        while (k + 1 < c.t.size() && c.t[k + 1] <= t) k++;
+        float f = 0;
+        if (k + 1 < c.t.size() && !c.step && t > c.t[k]) f = (t - c.t[k]) / std::max(1e-6f, c.t[k + 1] - c.t[k]);
+        const size_t k2 = std::min(k + 1, c.t.size() - 1);
+        if (c.path == 1) {
+            float a0[4], a1[4], d = 0, v[4], l = 0;
+            for (int e = 0; e < 4; e++) { a0[e] = c.v[k * 4 + e]; a1[e] = c.v[k2 * 4 + e]; d += a0[e] * a1[e]; }
+            if (d < 0) for (float& e : a1) e = -e;
+            for (int e = 0; e < 4; e++) { v[e] = a0[e] + (a1[e] - a0[e]) * f; l += v[e] * v[e]; }
+            l = std::sqrt(l);
+            for (int e = 0; e < 4; e++) R[c.node][e] = v[e] / (l > 1e-6f ? l : 1);
+        } else {
+            float v[3];
+            for (int e = 0; e < 3; e++) v[e] = c.v[k * w + e] + (c.v[k2 * w + e] - c.v[k * w + e]) * f;
+            (c.path == 0 ? T : S)[c.node] = V3(v[0], v[1], v[2]);
+        }
+    }
+}
+
+void restTRS(const model::Model& m, std::vector<V3>& T, std::vector<std::array<float, 4>>& R, std::vector<V3>& S) {
+    const size_t n = m.nodes.size();
+    T.resize(n); S.resize(n); R.resize(n);
     for (size_t i = 0; i < n; i++) { T[i] = m.nodes[i].t; S[i] = m.nodes[i].s; for (int k = 0; k < 4; k++) R[i][k] = m.nodes[i].r[k]; }
+}
+
+void poseImpl(const model::Model& m, const model::Pose& ps, std::vector<M4>& world) {
+    const size_t n = m.nodes.size();
+    std::vector<V3> T, S;
+    std::vector<std::array<float, 4>> R;
+    restTRS(m, T, R, S);
     std::vector<bool> animated(n, false);
-    if (anim >= 0 && (size_t)anim < m.anims.size()) {
-        const model::Anim& a = m.anims[anim];
-        const float t = a.length > 0 ? std::fmod(time, a.length) : 0;
-        for (const model::Chan& c : a.ch) {
-            if ((size_t)c.node >= n) continue;
-            animated[c.node] = true;
-            const int w = c.path == 1 ? 4 : 3;
-            size_t k = 0;
-            while (k + 1 < c.t.size() && c.t[k + 1] <= t) k++;
-            float f = 0;
-            if (k + 1 < c.t.size() && !c.step && t > c.t[k]) f = (t - c.t[k]) / std::max(1e-6f, c.t[k + 1] - c.t[k]);
-            const size_t k2 = std::min(k + 1, c.t.size() - 1);
-            float v[4];
-            if (c.path == 1) {
-                float a0[4], a1[4], d = 0;
-                for (int e = 0; e < 4; e++) { a0[e] = c.v[k * 4 + e]; a1[e] = c.v[k2 * 4 + e]; d += a0[e] * a1[e]; }
-                if (d < 0) for (float& e : a1) e = -e;
-                float l = 0;
-                for (int e = 0; e < 4; e++) { v[e] = a0[e] + (a1[e] - a0[e]) * f; l += v[e] * v[e]; }
-                l = std::sqrt(l);
-                for (float& e : v) e /= l > 1e-6f ? l : 1;
-                for (int e = 0; e < 4; e++) R[c.node][e] = v[e];
-            } else {
-                for (int e = 0; e < w; e++) v[e] = c.v[k * w + e] + (c.v[k2 * w + e] - c.v[k * w + e]) * f;
-                (c.path == 0 ? T : S)[c.node] = V3(v[0], v[1], v[2]);
-            }
+    sampleAnim(m, ps.anim, ps.time, T, R, S, animated);
+    // mezcla suave con la animación anterior
+    if (ps.blend > 0.001f && ps.anim2 != ps.anim) {
+        std::vector<V3> T2, S2;
+        std::vector<std::array<float, 4>> R2;
+        restTRS(m, T2, R2, S2);
+        std::vector<bool> an2(n, false);
+        sampleAnim(m, ps.anim2, ps.time2, T2, R2, S2, an2);
+        const float w = std::min(1.f, ps.blend);
+        for (size_t i = 0; i < n; i++) {
+            if (!animated[i] && !an2[i]) continue;
+            animated[i] = true;
+            T[i] = T[i] + (T2[i] - T[i]) * w;
+            S[i] = S[i] + (S2[i] - S[i]) * w;
+            float d = 0, l = 0;
+            for (int e = 0; e < 4; e++) d += R[i][e] * R2[i][e];
+            const float sg = d < 0 ? -1.f : 1.f;
+            for (int e = 0; e < 4; e++) { R[i][e] = R[i][e] + (R2[i][e] * sg - R[i][e]) * w; l += R[i][e] * R[i][e]; }
+            l = std::sqrt(l);
+            for (int e = 0; e < 4; e++) R[i][e] /= l > 1e-6f ? l : 1;
         }
     }
     world.assign(n, M4());
     std::vector<bool> done(n, false);
-    // de los padres a los hijos
     for (size_t i = 0; i < n; i++) {
         int k = (int)i;
         std::vector<int> chain;
@@ -465,6 +493,11 @@ void pose(const model::Model& m, int anim, float time, std::vector<M4>& world) {
             done[q] = true;
         }
     }
+}
+
+void pose(const model::Model& m, int anim, float time, std::vector<M4>& world) {
+    model::Pose ps; ps.anim = anim; ps.time = time;
+    poseImpl(m, ps, world);
 }
 
 // recorre los triángulos ya puestos en la pose (sin el ajuste de tamaño)
@@ -543,26 +576,11 @@ int model::findAnim(const Model& m, const std::string& name) {
     return -1;
 }
 
-void model::build(const Model& m, int anim, float time, V3 pos, float rotY, float size, float bright, std::vector<Batch>& out) {
-    if (!m.ok) return;
-    // ajustar: alto = size, centrado, pies en el suelo
-    const float h = std::max(1e-4f, std::max(m.hi.y - m.lo.y, std::max(m.hi.x - m.lo.x, m.hi.z - m.lo.z) * 0.5f));
-    const float k = size / (m.hi.y - m.lo.y > 1e-4f ? m.hi.y - m.lo.y : h);
-    const V3 c((m.lo.x + m.hi.x) * 0.5f, m.lo.y, (m.lo.z + m.hi.z) * 0.5f);
-    const float cs = std::cos(rotY), sn = std::sin(rotY);
-    std::map<int, size_t> slot;
-    eachPosed(m, anim, time, [&](const Prim& p, const MVert& v) {
-        const Mat* mt = p.mat >= 0 && (size_t)p.mat < m.mats.size() ? &m.mats[p.mat] : nullptr;
-        const int tex = mt ? mt->tex : -1;
-        auto it = slot.find(tex);
-        if (it == slot.end()) { it = slot.emplace(tex, out.size()).first; out.push_back({&m, tex, {}}); }
-        MVert o = v;
-        const float x = (v.x - c.x) * k, y = (v.y - c.y) * k, z = (v.z - c.z) * k;
-        o.x = pos.x + x * cs + z * sn; o.y = pos.y + y; o.z = pos.z - x * sn + z * cs;
-        const float nx = v.nx * cs + v.nz * sn, nz = -v.nx * sn + v.nz * cs;
-        o.nx = nx; o.nz = nz;
-        if (mt) { o.r *= mt->col[0]; o.g *= mt->col[1]; o.b *= mt->col[2]; o.a *= mt->col[3]; }
-        o.r *= bright; o.g *= bright; o.b *= bright;
-        out[it->second].verts.push_back(o);
-    });
+void model::pose(const Model& m, const Pose& ps, std::vector<M4>& world) { poseImpl(m, ps, world); }
+
+M4 model::fit(const Model& m, float size) {
+    const float hy = m.hi.y - m.lo.y;
+    const float h = hy > 1e-4f ? hy : std::max(1e-4f, std::max(m.hi.x - m.lo.x, m.hi.z - m.lo.z));
+    const float k = size / h;
+    return scaleM(V3(k, k, k)) * translate(V3(-(m.lo.x + m.hi.x) * 0.5f, -m.lo.y, -(m.lo.z + m.hi.z) * 0.5f));
 }

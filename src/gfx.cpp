@@ -278,6 +278,16 @@ void gfx::icon(const std::string& name, float x, float y, float size, Col tint) 
     quad(x, y, size, size, u0, v0, u0 + cs / kIconAtlasW, v0 + cs / kIconAtlasH, tint, 2);
 }
 
+void gfx::iconFlipped(const std::string& name, float x, float y, float size, Col tint) {
+    auto it = iconIndex.find(name);
+    if (it == iconIndex.end()) return;
+    useTex(iconTex);
+    const int i = it->second;
+    const float cs = (float)kIconSize;
+    const float u0 = (i % kIconCols) * cs / kIconAtlasW, v0 = (i / kIconCols) * cs / kIconAtlasH;
+    quad(x, y, size, size, u0 + cs / kIconAtlasW, v0, u0, v0 + cs / kIconAtlasH, tint, 2);
+}
+
 int gfx::artIndex(const std::string& name) {
     for (int i = 0; i < artN; i++) if (name == kArts[i].name) return i;
     return -1;

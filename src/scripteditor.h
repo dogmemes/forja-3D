@@ -6,7 +6,7 @@
 
 namespace scripteditor {
 void open(const std::string& assetId);
-enum Result { Stay, Close, Play };
+enum Result { Stay, Close, Play, Save };
 Result frame(Project& p, float W, float H, bool& dirty);
 void showProps(bool on);
 void setCategory(int c);

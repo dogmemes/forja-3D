@@ -6,7 +6,7 @@ from PIL import Image, ImageFont, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "src", "gen", "assets.h")
-CHARS = [chr(c) for c in range(32, 127)] + list("áéíóúñÁÉÍÓÚÑ¿¡üÜ°·…←→↑↓×÷♪")
+CHARS = [chr(c) for c in range(32, 127)] + list("áéíóúñÁÉÍÓÚÑ¿¡üÜ°·…←→↑↓×÷♪★")
 FONTS = [("regular", "Regular", [14, 16, 19, 24, 32]), ("bold", "Bold", [14, 16, 19, 24, 32])]
 
 out = ["// Generado por tools/gen_assets.py. No lo edites.", "#pragma once", "#include <cstdint>", ""]

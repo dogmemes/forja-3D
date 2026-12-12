@@ -287,7 +287,7 @@ void drawHub(float W, float H) {
         if (ui::clicked(12, ny, SW - 27, 44)) hubPage = i;
         ny += 50;
     }
-    gfx::text(20, H - 34, "Forja 3D · v1.3", dim(), gfx::S14);
+    gfx::text(20, H - 34, "Forja 3D · v1.3.1", dim(), gfx::S14);
 
     // contenido
     const float X = SW + 28, CW = W - X - 28;
@@ -1278,6 +1278,7 @@ void editor::frame(int w, int h) {
             const auto r = scripteditor::frame(cur, W, H, dirtyProject);
             if (r == scripteditor::Close) { save(); screen = Screen::Map; }
             else if (r == scripteditor::Play) startPlay(curScene);
+            else if (r == scripteditor::Save) save();
             break;
         }
         case Screen::Play:
@@ -1349,7 +1350,21 @@ void editor::debugOpen(const std::string& what) {
         if (what == std::string("anadir_modelos")) { openAddAsset(Kind::Actor); addModel = robot.model; addName = "Robot"; }
     }
     if (what == "bloques") { scripteditor::open("aldeano"); screen = Screen::Script; }
-    if (what == std::string("bloques_control")) { scripteditor::open("aldeano"); scripteditor::setCategory(2); screen = Screen::Script; }
+    if (what == std::string("bloques_control")) {
+        // un script de ejemplo con Si / si no dentro de Por siempre (para la captura)
+        if (Asset* al = cur.assetMut("aldeano")) {
+            auto mk = [](const char* op, std::vector<std::string> args) { Block b; b.op = op; b.args = args; return b; };
+            Script sc; sc.event = "start"; sc.x = 380; sc.y = 16;
+            Block fe = mk("forever", {});
+            Block ie = mk("ifelse", {"vidas", "<", "2"});
+            ie.kids = {mk("say", {"¡Cuidado!", "1"}), mk("sound", {"golpe"})};
+            ie.kids2 = {mk("path", {"2.5"})};
+            fe.kids = {ie, mk("wait", {"0.5"})};
+            sc.body = {mk("message", {"¡Hola!"}), fe};
+            al->scripts.push_back(sc);
+        }
+        scripteditor::open("aldeano"); scripteditor::setCategory(2); screen = Screen::Script;
+    }
     if (what == std::string("apariencia")) hubPage = 1;
     if (what == std::string("creditos")) hubPage = 2;
     if (what == std::string("inspector") && scene() && !scene()->objects.empty()) { tool = Tool::Select; selectedObject = 0; }

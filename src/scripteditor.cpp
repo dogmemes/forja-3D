@@ -17,13 +17,22 @@ using namespace theme;
 
 namespace {
 
-const float TOP = 66, PW = 350, CATW = 86, ROW = 44, HAT = 54, ARM = 20, FOOT = 22, EMPTYK = 26, MID = 34;
+// medidas y colores copiados del editor de scripts de Forja 2D
+const float TOP = 56, ROW = 46, HAT = 54, ARM = 18, FOOT = 16, EMPTYK = 34, MID = 34, GAP = 6;
+const Col CANVAS = hex(0x65CBEF), DOTS = Col(1, 1, 1, 0.25f);
+const Col SBB = hex(0x1A1A1A), SBBBAR = hex(0x262626), CHIPS = hex(0x2C2C2C), CHIP = hex(0x3A3A3A), CHIPON = hex(0x33BCFF);
 
 std::string assetId;
-int cat = 0;
-float scrollX = 0, scrollY = 0;
+int cat = -1;                 // -1 = "★ Todo"
+float scrollX = 24, scrollY = 24;
 bool panning = false;
 float panX = 0, panY = 0;
+int selScript = 0;            // a qué script se agregan los bloques que se tocan abajo
+bool sbbCollapsed = false;
+float palScroll = 0;
+
+// deshacer / rehacer (los scripts del recurso)
+std::vector<std::vector<Script>> undoStack, redoStack;
 
 struct Drag {
     bool on = false, script = false;
@@ -33,6 +42,9 @@ struct Drag {
     std::vector<Block>* fromBody = nullptr;
     size_t fromIdx = 0;
 } dg;
+
+// tocar un bloque de abajo: si se mueve, se arrastra; si no, se agrega al script elegido
+struct PalPress { bool on = false; int def = -1; float x = 0, y = 0, bx = 0, by = 0; } pp;
 
 struct Slot { std::vector<Block>* body; size_t idx; float x, y; };
 std::vector<Slot> slots;
@@ -53,6 +65,16 @@ Project* P = nullptr;
 bool propsOpen = false, confirmDelete = false;
 bool* dirtyFlag = nullptr;
 
+// colores de Forja 2D: azul = normal, naranja = esperas y ciclos que se repiten solos, rojo = salida, verde = eventos
+struct BlkCol { Col fill, slot; };
+BlkCol colorOf(const blocks::Def& d) {
+    const std::string op = d.op;
+    if (d.hat) return {hex(0x65EF99), hex(0x49CF7B)};
+    if (op == "wait" || op == "forever" || op == "until" || op == "waituntil") return {hex(0xFFCC66), hex(0xCC7700)};
+    if (op == "stopthis" || op == "destroy" || op == "lose") return {hex(0xFF546C), hex(0xE2001A)};
+    return {hex(0x66CDFF), hex(0x009BE6)};
+}
+
 std::vector<std::string> splitLabel(const char* label) {
     std::vector<std::string> parts;
     std::string s = label, cur;
@@ -64,18 +86,19 @@ std::vector<std::string> splitLabel(const char* label) {
     return parts;   // texto, casilla, texto, casilla, ..., texto
 }
 
+const char* LISTS = "VAKDCSRPMHOU";
 std::string slotText(char type, const std::string& v) {
     std::string s = blocks::shown(type, v, *P);
     return s.empty() ? " " : s;
 }
 float slotW(char type, const std::string& v) {
-    const bool list = std::string("VAKDCSRPMH").find(type) != std::string::npos;
-    return std::max(36.f, gfx::textWidth(slotText(type, v), gfx::S16, true) + (list ? 38 : 22));
+    const bool list = std::string(LISTS).find(type) != std::string::npos;
+    return std::max(34.f, gfx::textWidth(slotText(type, v), gfx::S16, true) + (list ? 34 : 18));
 }
 
 float rowWidth(const std::vector<std::string>& args, const blocks::Def& d) {
     const auto parts = splitLabel(d.label);
-    float w = 16;
+    float w = 12;
     for (size_t i = 0; i < parts.size(); i++) {
         w += gfx::textWidth(parts[i], gfx::S16, true);
         if (i < parts.size() - 1) {
@@ -83,30 +106,43 @@ float rowWidth(const std::vector<std::string>& args, const blocks::Def& d) {
             w += slotW(t, i < args.size() ? args[i] : "") + 12;
         }
     }
-    if (d.hat) w += 26;   // lugar para la flechita del evento
-    if (std::string(d.op) == "forever") w += 30;
-    return std::max(w + 16, d.hat ? 170.f : 110.f);
+    return std::max(w + 12, d.hat ? 220.f : 180.f);   // como .sb { min-width: 180px }
 }
 
 float measureBody(const std::vector<Block>& body);
+float bodyWidth(const std::vector<Block>& body);
+float blockWidth(const Block& b) {
+    const blocks::Def* d = blocks::find(b.op);
+    if (!d) return 180;
+    float w = rowWidth(b.args, *d);
+    if (d->wraps) w = std::max(w, ARM + 10 + std::max(150.f, bodyWidth(b.kids)) + 8);
+    if (d->wraps2) w = std::max(w, ARM + 10 + std::max(150.f, bodyWidth(b.kids2)) + 8);
+    return w;
+}
+float bodyWidth(const std::vector<Block>& body) {
+    float w = 0;
+    for (const Block& b : body) w = std::max(w, blockWidth(b));
+    return w;
+}
+float inner(const std::vector<Block>& kids) { return std::max(EMPTYK, measureBody(kids) + 4); }
 float measureBlock(const Block& b) {
     const blocks::Def* d = blocks::find(b.op);
-    if (d && d->wraps2) return ROW + std::max(EMPTYK, measureBody(b.kids)) + MID + std::max(EMPTYK, measureBody(b.kids2)) + FOOT;
-    if (d && d->wraps) return ROW + std::max(EMPTYK, measureBody(b.kids)) + FOOT;
+    if (d && d->wraps2) return ROW + inner(b.kids) + MID + inner(b.kids2) + FOOT;
+    if (d && d->wraps) return ROW + inner(b.kids) + FOOT;
     return ROW;
 }
 float measureBody(const std::vector<Block>& body) {
     float h = 0;
-    for (const Block& b : body) h += measureBlock(b);
+    for (const Block& b : body) h += measureBlock(b) + GAP;
     return h;
 }
 
-// el texto y las casillas blancas de un bloque
-void drawRow(std::vector<std::string>& args, const blocks::Def& d, float x, float y, float h, bool interactive) {
+// el texto y las casillas blancas de un bloque (como las "pills" de Forja 2D)
+void drawRow(std::vector<std::string>& args, const blocks::Def& d, float x, float y, float h, bool interactive, Col slotCol) {
     while (args.size() < std::string(d.types).size()) args.push_back("");
     const auto parts = splitLabel(d.label);
     const float ty = y + (h - gfx::lineHeight(gfx::S16)) * 0.5f;
-    float cx = x + 16;
+    float cx = x + 12;
     for (size_t i = 0; i < parts.size(); i++) {
         if (!parts[i].empty()) { gfx::text(cx, ty, parts[i], black(), gfx::S16, true); cx += gfx::textWidth(parts[i], gfx::S16, true); }
         if (i >= parts.size() - 1) break;
@@ -114,7 +150,7 @@ void drawRow(std::vector<std::string>& args, const blocks::Def& d, float x, floa
         const char t = d.types[i];
         std::string& v = args[i];
         const float sw = slotW(t, v), sh = 30, sy = y + (h - sh) * 0.5f;
-        const bool list = std::string("VAKDCSRPMH").find(t) != std::string::npos;
+        const bool list = std::string(LISTS).find(t) != std::string::npos;
         char idb[48];
         std::snprintf(idb, sizeof idb, "slot%p", (void*)&v);
         if (interactive && editing == &v) {
@@ -125,12 +161,17 @@ void drawRow(std::vector<std::string>& args, const blocks::Def& d, float x, floa
             continue;
         }
         const bool over = interactive && ui::hover(cx, sy, sw, sh);
-        gfx::rect(cx, sy, sw, sh, over ? Col(0.92f, 0.97f, 1.f) : Col(1, 1, 1), 9, 2, black());
-        gfx::text(cx + 11, sy + (sh - gfx::lineHeight(gfx::S16)) * 0.5f, slotText(t, v), black(), gfx::S16, true);
-        if (list) gfx::icon("m_down", cx + sw - 24, sy + 8, 15, black());
+        gfx::rect(cx, sy, sw, sh, over ? hex(0xEAF7FF) : Col(1, 1, 1), 10, 2, slotCol);
+        gfx::text(cx + 8, sy + (sh - gfx::lineHeight(gfx::S16)) * 0.5f, slotText(t, v), black(), gfx::S16, true);
+        if (list) {
+            // la flechita gris de las listas
+            gfx::rect(cx + sw - 22, sy + 7, 16, 16, hex(0xE6E6E6), 8);
+            gfx::icon("m_down", cx + sw - 20, sy + 9, 12, hex(0x888888));
+        }
         if (interactive) {
             if (over && ui::input().pressed[0]) slotPress = true;
             if (ui::clicked(cx, sy, sw, sh)) {
+                undoStack.push_back(P->assetMut(assetId)->scripts); redoStack.clear();
                 if (list) { dd.open = true; dd.target = &v; dd.type = t; dd.x = cx; dd.y = sy + sh + 4; }
                 else { editing = &v; editId = idb; ui::focusField(idb); }
             }
@@ -139,54 +180,45 @@ void drawRow(std::vector<std::string>& args, const blocks::Def& d, float x, floa
     }
 }
 
+// un bloque con borde negro, esquinas redondas y la sombrita de abajo
+void blockBox(float x, float y, float w, float h, Col c, float r) {
+    gfx::rect(x, y + 3, w, h, Col(0, 0, 0, 0.42f), r);
+    gfx::rect(x, y, w, h, c, r, 2, black());
+}
+
 float drawBody(std::vector<Block>& body, float x, float y, bool interactive);
 
 float drawBlock(std::vector<Block>& body, size_t idx, float x, float y, bool interactive) {
     Block& b = body[idx];
     const blocks::Def* d = blocks::find(b.op);
     if (!d) {
-        gfx::rect(x, y, 140, ROW, hex(0x888888), 10, 2.5f, black());
-        gfx::text(x + 14, y + 12, "Bloque viejo", black(), gfx::S16, true);
+        blockBox(x, y, 180, ROW, hex(0xCCCCCC), 12);
+        gfx::text(x + 12, y + 14, "Bloque viejo", black(), gfx::S16, true);
         return ROW;
     }
-    const Col c = blocks::color(*d);
-    const float w = rowWidth(b.args, *d);
-    float h = ROW;
-    if (d->wraps2) {
-        // Si / si no: dos huecos
-        const float k1 = std::max(EMPTYK, measureBody(b.kids)), k2 = std::max(EMPTYK, measureBody(b.kids2));
-        h = ROW + k1 + MID + k2 + FOOT;
-        const float my = y + ROW + k1, fy = my + MID + k2;
-        gfx::rect(x, y + ROW - 6, ARM, h - ROW - FOOT + 12, c, 0, 2.5f, black());
-        gfx::rect(x, my, std::max(w, 150.f), MID, c, 8, 2.5f, black());
-        gfx::rect(x, fy, std::max(w, 150.f), FOOT, c, 10, 2.5f, black());
-        gfx::rect(x, y, w, ROW, c, 10, 2.5f, black());
-        gfx::rect(x + 2.5f, y + ROW - 10, ARM - 5, h - ROW - FOOT + 16, c);
-        for (float jy : {y + ROW, my, my + MID, fy}) gfx::rect(x + ARM - 2.5f, jy - 2.5f, 26, 5, c);
-        gfx::text(x + 14, my + (MID - gfx::lineHeight(gfx::S16)) * 0.5f, "si no", black(), gfx::S16, true);
-        if (b.kids.empty()) gfx::rect(x + ARM + 6, y + ROW + 4, 90, EMPTYK - 8, Col(0, 0, 0, 0.18f), 6);
-        if (b.kids2.empty()) gfx::rect(x + ARM + 6, my + MID + 4, 90, EMPTYK - 8, Col(0, 0, 0, 0.18f), 6);
-    } else if (d->wraps) {
-        const float kh = std::max(EMPTYK, measureBody(b.kids));
-        h = ROW + kh + FOOT;
-        gfx::rect(x, y + ROW - 6, ARM, kh + 12, c, 0, 2.5f, black());
-        gfx::rect(x, y + ROW + kh, std::max(w, 150.f), FOOT, c, 10, 2.5f, black());
-        gfx::rect(x, y, w, ROW, c, 10, 2.5f, black());
-        gfx::rect(x + 2.5f, y + ROW - 10, ARM - 5, kh + 16, c);   // une las tres partes sin rayas
-        gfx::rect(x + ARM - 2.5f, y + ROW + kh - 2.5f, 26, 5, c);
-        gfx::rect(x + ARM - 2.5f, y + ROW - 2.5f, 26, 5, c);
-        if (b.kids.empty()) gfx::rect(x + ARM + 6, y + ROW + 4, 90, EMPTYK - 8, Col(0, 0, 0, 0.18f), 6);
-    } else {
-        gfx::rect(x, y, w, ROW, c, 10, 2.5f, black());
+    const BlkCol c = colorOf(*d);
+    const float w = blockWidth(b);
+    const float h = measureBlock(b);
+    blockBox(x, y, w, h, c.fill, 12);
+    if (d->wraps) {
+        // el hueco de adentro (como .cbody: blanco transparente)
+        const float k1 = inner(b.kids);
+        gfx::rect(x + ARM, y + ROW, w - ARM - 2, k1, Col(1, 1, 1, 0.19f), 10);
+        if (b.kids.empty()) gfx::text(x + ARM + 12, y + ROW + (k1 - gfx::lineHeight(gfx::S14)) * 0.5f, "pon bloques aquí", Col(0, 0, 0, 0.45f), gfx::S14);
+        if (d->wraps2) {
+            const float my = y + ROW + k1, k2 = inner(b.kids2);
+            gfx::text(x + 12, my + (MID - gfx::lineHeight(gfx::S16)) * 0.5f, "si no", black(), gfx::S16, true);
+            gfx::rect(x + ARM, my + MID, w - ARM - 2, k2, Col(1, 1, 1, 0.19f), 10);
+            if (b.kids2.empty()) gfx::text(x + ARM + 12, my + MID + (k2 - gfx::lineHeight(gfx::S14)) * 0.5f, "pon bloques aquí", Col(0, 0, 0, 0.45f), gfx::S14);
+        }
     }
-    if (d->op == std::string("forever")) gfx::icon("m_undo2", x + w - 30, y + 12, 20, black());
-    drawRow(b.args, *d, x, y, ROW, interactive);
+    drawRow(b.args, *d, x, y, ROW, interactive, c.slot);
     if (interactive && !dg.on && ui::input().pressed[0] && ui::hover(x, y, w, ROW) && !slotPress) {
         pressBody = &body; pressIdx = idx; pressBX = x; pressBY = y;
     }
     if (d->wraps) {
-        drawBody(b.kids, x + ARM, y + ROW, interactive);
-        if (d->wraps2) drawBody(b.kids2, x + ARM, y + ROW + std::max(EMPTYK, measureBody(b.kids)) + MID, interactive);
+        drawBody(b.kids, x + ARM + 8, y + ROW + 4, interactive);
+        if (d->wraps2) drawBody(b.kids2, x + ARM + 8, y + ROW + inner(b.kids) + MID + 4, interactive);
     }
     return h;
 }
@@ -195,31 +227,42 @@ float drawBody(std::vector<Block>& body, float x, float y, bool interactive) {
     const float y0 = y;
     for (size_t i = 0; i < body.size(); i++) {
         if (interactive) slots.push_back({&body, i, x, y});
-        y += drawBlock(body, i, x, y, interactive);
+        y += drawBlock(body, i, x, y, interactive) + GAP;
     }
     if (interactive) slots.push_back({&body, body.size(), x, y});
     return y - y0;
 }
 
-void drawHat(Script& s, int index, float x, float y, bool interactive) {
+// la cabecera verde del script (el evento)
+void drawHat(Script& s, int index, float x, float y, bool interactive, bool selected) {
     const blocks::Def* d = blocks::find(s.event);
     if (!d) return;
-    const float w = rowWidth(s.args, *d);
-    const Col c = blocks::color(*d);
-    gfx::rect(x, y, w, HAT, c, 16, 2.5f, black());
-    gfx::rect(x + 3, y + HAT - 8, w - 6, 4, c.mix(black(), 0.12f), 2);
-    gfx::icon("m_play", x + w - 30, y + 8, 18, black().alpha(0.55f));
-    drawRow(s.args, *d, x, y + 2, HAT - 6, interactive);
+    const float w = std::max(rowWidth(s.args, *d) + 14, bodyWidth(s.body));
+    const BlkCol c = colorOf(*d);
+    if (selected) gfx::rect(x - 5, y - 5, w + 10, HAT + 10, Col(1, 1, 1), 19);
+    blockBox(x, y, w, HAT, c.fill, 16);
+    drawRow(s.args, *d, x + 2, y, HAT, interactive, c.slot);
     if (interactive && !dg.on && ui::input().pressed[0] && ui::hover(x, y, w, HAT) && !slotPress) {
         pressScript = index; pressBX = x; pressBY = y;
         pressBody = nullptr;
     }
 }
 
+// el script completo: cabecera, bloques y el lugar vacío para agregar
+void drawScript(Script& s, int index, float x, float y, bool interactive, bool selected) {
+    drawHat(s, index, x, y, interactive, selected);
+    const float by = y + HAT + 8;
+    if (s.body.empty()) {
+        gfx::rect(x, by, 300, 40, Col(1, 1, 1, 0.19f), 10, 2, Col(0, 0, 0, 0.25f));
+        gfx::text(x + 12, by + (40 - gfx::lineHeight(gfx::S14)) * 0.5f, "Toca un bloque de abajo o arrástralo aquí", Col(0, 0, 0, 0.55f), gfx::S14);
+        if (interactive) slots.push_back({&s.body, 0, x, by});
+    } else drawBody(s.body, x, by, interactive);
+}
+
 // cuando se arrastra un bloque suelto, a qué hueco iría
 const Slot* nearestSlot(float bx, float by) {
     const Slot* best = nullptr;
-    float bd = 46;
+    float bd = 50;
     for (const Slot& s : slots) {
         const float d = std::hypot(bx - s.x, by - s.y);
         if (d < bd) { bd = d; best = &s; }
@@ -227,53 +270,76 @@ const Slot* nearestSlot(float bx, float by) {
     return best;
 }
 
-void drawPalette(float H, Asset& a) {
+float sbbHeight(float H) { return sbbCollapsed ? 46.f : std::round(H * 0.42f); }
+
+// ----- la caja de bloques de abajo (SelectBlockBox de Forja 2D) -----
+void drawPalette(float W, float H, Asset& a) {
     const ui::Input& in = ui::input();
-    gfx::rect(0, TOP, PW, H - TOP, sheet());
-    gfx::rect(CATW, TOP, 1, H - TOP, hex(0x2C2C30));
-    gfx::rect(PW - 2, TOP, 2, H - TOP, black());
+    const float hh = sbbHeight(H), y0 = H - hh;
+    gfx::rect(0, y0, W, hh, SBB);
+    gfx::rect(0, y0, W, 28, SBBBAR);
+    gfx::rect(W * 0.5f - 25, y0 + 12, 50, 4, hex(0x4D4D4D), 2);
+    if (ui::clicked(0, y0, W, 28)) sbbCollapsed = !sbbCollapsed;
+    if (sbbCollapsed) return;
+    // categorías como chips (★ Todo, Eventos, Movimiento...)
     const auto& cats = blocks::categories();
-    for (int i = 0; i < (int)cats.size(); i++) {
-        const float y = TOP + 14 + i * 78;
-        const bool on = cat == i;
-        if (on) gfx::rect(6, y - 4, CATW - 12, 72, card(), 12);
-        gfx::rect(CATW * 0.5f - 19, y + 2, 38, 38, hex(cats[i].color), 19, 2.5f, black());
-        gfx::icon(cats[i].icon, CATW * 0.5f - 11, y + 10, 22, black());
-        gfx::textCentered(CATW * 0.5f, y + 54, cats[i].name, on ? txt() : dim(), gfx::S14, on);
-        if (ui::clicked(6, y - 4, CATW - 12, 72)) cat = i;
+    float cx = 10, cy = y0 + 34;
+    const float chipH = 32;
+    std::vector<std::pair<int, std::string>> chips = {{-1, "Todo"}};
+    for (int i = 0; i < (int)cats.size(); i++) chips.push_back({i, cats[i].name});
+    float rowsH = chipH + 12;
+    {   // cuántas filas
+        float tx = 10;
+        for (auto& c : chips) { const float cw = gfx::textWidth(c.second, gfx::S14, true) + 28; if (tx + cw > W - 10) { tx = 10; rowsH += chipH + 6; } tx += cw + 6; }
     }
-    gfx::text(CATW + 16, TOP + 14, cats[cat].name, txt(), gfx::S19, true);
-    // la lista se mueve con la rueda si no cabe
-    static float palScroll[8] = {};
-    if (in.mx > CATW && in.mx < PW && in.my > TOP && in.wheel != 0) palScroll[cat] = std::min(0.f, palScroll[cat] + in.wheel * 60);
-    gfx::pushClip(CATW + 1, TOP + 44, PW - CATW - 3, H - TOP - 44);
-    float y = TOP + 52 + palScroll[cat];
-    for (const blocks::Def& d : blocks::defs()) {
-        if (d.cat != cat) continue;
-        Block b = blocks::make(d);
-        const float x = CATW + 16;
-        const float w = rowWidth(b.args, d);
-        float h = d.hat ? HAT : (d.wraps2 ? ROW + EMPTYK * 2 + MID + FOOT : (d.wraps ? ROW + EMPTYK + FOOT : ROW));
-        // dibujo del bloque de muestra
-        std::vector<Block> tmp{b};
-        if (d.hat) {
-            Script s; s.event = d.op; s.args = b.args;
-            drawHat(s, -1, x, y, false);
-        } else drawBlock(tmp, 0, x, y, false);
-        if (!dg.on && in.pressed[0] && ui::hover(x, y, std::min(w, PW - x - 4), d.hat ? HAT : ROW)) {
-            ui::useMouse();
-            dg = Drag();
-            dg.on = true;
-            dg.offX = in.mx - x; dg.offY = in.my - y;
-            if (d.hat) { dg.script = true; dg.sc.event = d.op; dg.sc.args = b.args; }
-            else dg.blk = b;
+    gfx::rect(0, y0 + 28, W, rowsH, CHIPS);
+    gfx::rect(0, y0 + 28 + rowsH - 2, W, 2, black());
+    for (auto& c : chips) {
+        const float cw = gfx::textWidth(c.second, gfx::S14, true) + 28;
+        if (cx + cw > W - 10) { cx = 10; cy += chipH + 6; }
+        const bool on = cat == c.first;
+        gfx::rect(cx, cy, cw, chipH, on ? CHIPON : CHIP, 16, 2, black());
+        gfx::textCentered(cx + cw * 0.5f, cy + chipH * 0.5f, c.second, on ? black() : hex(0xCCCCCC), gfx::S14, on || c.first < 0);
+        if (ui::clicked(cx, cy, cw, chipH)) { cat = c.first; palScroll = 0; }
+        cx += cw + 6;
+    }
+    // la lista de bloques, por categoría
+    const float by0 = y0 + 28 + rowsH, bh = hh - 28 - rowsH;
+    if (in.my > by0 && in.wheel != 0) palScroll = std::min(0.f, palScroll + in.wheel * 60);
+    gfx::pushClip(0, by0, W, bh);
+    float y = by0 + 6 + palScroll;
+    const auto& defs = blocks::defs();
+    for (int ci = 0; ci < (int)cats.size(); ci++) {
+        if (cat >= 0 && cat != ci) continue;
+        gfx::text(14, y + 6, cats[ci].name, hex(0xBEBEBE), gfx::S14);
+        y += 30;
+        for (int di = 0; di < (int)defs.size(); di++) {
+            const blocks::Def& d = defs[di];
+            if (d.cat != ci) continue;
+            Block b = blocks::make(d);
+            const float x = 14;
+            float h;
+            if (d.hat) {
+                Script s; s.event = d.op; s.args = b.args;
+                if (y < H && y + HAT > by0) drawHat(s, -1, x, y, false, false);
+                h = HAT;
+            } else {
+                std::vector<Block> tmp{b};
+                h = measureBlock(b);
+                if (y < H && y + h > by0) drawBlock(tmp, 0, x, y, false);
+            }
+            const float w = d.hat ? rowWidth(b.args, d) + 14 : blockWidth(b);
+            if (!dg.on && !pp.on && in.pressed[0] && in.my > by0 && ui::hover(x, y, w, d.hat ? HAT : ROW)) {
+                pp.on = true; pp.def = di; pp.x = in.mx; pp.y = in.my; pp.bx = x; pp.by = y;
+                ui::useMouse();
+            }
+            y += h + GAP + 4;
         }
-        y += h + 14;
     }
     gfx::popClip();
     {   // que no se pase de largo
-        const float total = y - (TOP + 52 + palScroll[cat]);
-        palScroll[cat] = std::max(palScroll[cat], std::min(0.f, (H - TOP - 60) - total));
+        const float total = y - (by0 + 6 + palScroll);
+        palScroll = std::max(palScroll, std::min(0.f, bh - 20 - total));
     }
     (void)a;
 }
@@ -307,12 +373,15 @@ bool scripteditor::texSlot(Project& p, const char* label, std::string& rel, floa
 }
 
 void scripteditor::open(const std::string& id) {
+    if (id != assetId) { undoStack.clear(); redoStack.clear(); }
     assetId = id;
-    scrollX = 0; scrollY = 0;
+    scrollX = 24; scrollY = 24;
+    selScript = 0;
+    pp = PalPress();
     dg = Drag();
     editing = nullptr;
     dd = Dropdown();
-    cat = 0;
+    cat = -1;
     propsOpen = false; confirmDelete = false;
 }
 
@@ -328,37 +397,40 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
     pressBody = nullptr; pressScript = -1; slotPress = false;
     if (editing && !ui::anyFieldFocused()) editing = nullptr;
 
-    // ----- la hoja de bloques -----
-    gfx::rect(0, 0, W, H, hex(0x232327));
-    const float ox = PW + scrollX, oy = TOP + scrollY;
-    for (float gx = std::fmod(scrollX, 32.f); gx < W - PW; gx += 32)
-        for (float gy = std::fmod(scrollY, 32.f); gy < H - TOP; gy += 32)
-            gfx::rect(PW + gx - 1.5f, TOP + gy - 1.5f, 3, 3, hex(0x34343A), 1.5f);
-    const bool overProps = propsOpen && in.mx > W - 400 && in.my > TOP;
-    ui::setBlocked(dd.open || overProps);
-    gfx::pushClip(PW, TOP, W - PW, H - TOP);
+    // ----- la hoja de bloques (azul con puntitos, como Forja 2D) -----
+    const float sbbH = sbbHeight(H), canvasB = H - sbbH;
+    gfx::rect(0, TOP, W, canvasB - TOP, CANVAS);
+    for (float gx = std::fmod(scrollX, 24.f); gx < W; gx += 24)
+        for (float gy = std::fmod(scrollY, 24.f); gy < canvasB - TOP; gy += 24)
+            gfx::rect(gx - 1.6f, TOP + gy - 1.6f, 3.2f, 3.2f, DOTS, 1.6f);
+    const float ox = scrollX, oy = TOP + scrollY;
+    const float colX = W - 14 - 60;                       // la columna de botones de la derecha
+    const bool overProps = propsOpen && in.mx > colX - 400 && in.mx < colX && in.my > TOP && in.my < canvasB;
+    const bool overCol = in.mx > colX - 4 && in.my > TOP && in.my < canvasB;
+    ui::setBlocked(dd.open || overProps || overCol);
+    gfx::pushClip(0, TOP, W, canvasB - TOP);
+    if (selScript >= (int)a.scripts.size()) selScript = (int)a.scripts.size() - 1;
     for (size_t i = 0; i < a.scripts.size(); i++) {
         Script& s = a.scripts[i];
-        const float x = ox + s.x, y = oy + s.y;
-        drawHat(s, (int)i, x, y, true);
-        drawBody(s.body, x, y + HAT, true);
+        drawScript(s, (int)i, ox + s.x, oy + s.y, true, (int)i == selScript && a.scripts.size() > 1);
     }
     if (a.scripts.empty() && !dg.on) {
-        const float cx = PW + (W - PW) * 0.5f, cy = TOP + (H - TOP) * 0.45f;
-        gfx::icon("u_script", cx - 40, cy - 110, 80);
-        gfx::textCentered(cx, cy, "Arrastra un bloque amarillo de Eventos aquí", txt(), gfx::S24, true);
-        gfx::textCentered(cx, cy + 36, "y debajo pega los bloques de lo que quieres que haga \"" + a.name + "\"", dim(), gfx::S16);
+        const float cx = W * 0.5f, cy = TOP + (canvasB - TOP) * 0.42f;
+        gfx::rect(cx - 260, cy - 50, 520, 100, Col(1, 1, 1, 0.22f), 14, 2, Col(0, 0, 0, 0.25f));
+        gfx::textCentered(cx, cy - 14, "Toca un evento verde de abajo (o arrástralo aquí)", black(), gfx::S19, true);
+        gfx::textCentered(cx, cy + 18, "y debajo pon lo que quieres que haga \"" + a.name + "\"", Col(0, 0, 0, 0.6f), gfx::S16);
     }
     // dónde caería el bloque que se arrastra
-    if (dg.on && !dg.script && in.mx > PW) {
-        if (const Slot* s = nearestSlot(in.mx - dg.offX, in.my - dg.offY)) gfx::rect(s->x, s->y - 3, 140, 6, Col(1, 1, 1, 0.9f), 3);
+    if (dg.on && !dg.script && in.my < canvasB) {
+        if (const Slot* s = nearestSlot(in.mx - dg.offX, in.my - dg.offY)) gfx::rect(s->x, s->y - 4, 180, 5, Col(1, 1, 1), 2.5f);
     }
     gfx::popClip();
 
     // tocar un bloque: empezar a arrastrarlo (con lo que tiene adentro), o mover la hoja
-    const bool overCanvas = in.mx > PW && in.my > TOP && !dd.open && !overProps;
+    const bool overCanvas = in.my > TOP && in.my < canvasB && !dd.open && !overProps && !overCol;
     if (overCanvas && in.pressed[0] && !dg.on && !slotPress && !ui::anyFieldFocused()) {
         if (pressBody && pressIdx < pressBody->size()) {
+            undoStack.push_back(a.scripts); redoStack.clear();
             dg = Drag();
             dg.on = true;
             dg.blk = (*pressBody)[pressIdx];
@@ -368,6 +440,7 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
             editing = nullptr;
             dirty = true;
         } else if (pressScript >= 0) {
+            undoStack.push_back(a.scripts); redoStack.clear();
             dg = Drag();
             dg.on = true; dg.script = true;
             dg.sc = a.scripts[pressScript];
@@ -384,82 +457,127 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
     }
     if (overCanvas && in.wheel != 0) scrollY += in.wheel * 50;
 
-    // ----- la paleta de la izquierda -----
-    drawPalette(H, a);
+    // ----- la caja de bloques de abajo -----
+    drawPalette(W, H, a);
     ui::setBlocked(false);
+    // tocar un bloque de abajo: si se arrastra, se lleva; si no, se agrega al script elegido
+    if (pp.on) {
+        const blocks::Def& d = blocks::defs()[pp.def];
+        if (std::hypot(in.mx - pp.x, in.my - pp.y) > 6) {
+            undoStack.push_back(a.scripts); redoStack.clear();
+            Block b = blocks::make(d);
+            dg = Drag();
+            dg.on = true;
+            dg.offX = pp.x - pp.bx; dg.offY = pp.y - pp.by;
+            if (d.hat) { dg.script = true; dg.sc.event = d.op; dg.sc.args = b.args; }
+            else dg.blk = b;
+            pp.on = false;
+        } else if (!in.down[0]) {
+            undoStack.push_back(a.scripts); redoStack.clear();
+            Block b = blocks::make(d);
+            if (d.hat) {
+                Script sc; sc.event = d.op; sc.args = b.args;
+                float yy = 24;
+                for (const Script& q : a.scripts) yy = std::max(yy, q.y + HAT + 8 + std::max(40.f, measureBody(q.body)) + 30);
+                sc.x = 24; sc.y = yy;
+                a.scripts.push_back(sc);
+                selScript = (int)a.scripts.size() - 1;
+                scrollY = std::min(scrollY, (canvasB - TOP) * 0.5f - yy);
+            } else if (a.scripts.empty()) {
+                ui::toast("Primero toca un evento verde (por ejemplo \"Al empezar\")");
+                undoStack.pop_back();
+            } else {
+                a.scripts[std::max(0, selScript)].body.push_back(b);
+            }
+            dirty = true;
+            pp.on = false;
+        }
+    }
 
-    // ----- soltar lo que se arrastra -----
+    // ----- soltar lo que se arrastra (con la papelera, como Forja 2D) -----
     if (dg.on) {
         const float bx = in.mx - dg.offX, by = in.my - dg.offY;
-        if (in.mx < PW) {
-            gfx::rect(0, TOP, PW, H - TOP, Col(0.9f, 0.25f, 0.3f, 0.35f));
-            gfx::icon("i_trash", PW * 0.5f - 32, H * 0.5f - 60, 64);
-            gfx::textCentered(PW * 0.5f, H * 0.5f + 30, "Suelta aquí para borrar", txt(), gfx::S19, true);
-        }
+        const float tr = 37, tx = W - 16 - tr, ty = canvasB - 16 - tr;
+        const bool hot = std::hypot(in.mx - tx, in.my - ty) < tr + 10 || in.my > canvasB;
+        gfx::rect(tx - tr * (hot ? 1.25f : 1.f), ty - tr * (hot ? 1.25f : 1.f), tr * 2 * (hot ? 1.25f : 1.f), tr * 2 * (hot ? 1.25f : 1.f), hot ? hex(0xE2001A) : Col(0, 0, 0, 0.8f), tr * (hot ? 1.25f : 1.f));
+        gfx::icon("i_trash", tx - 16, ty - 20, 32, Col(1, 1, 1));
         // el bloque en la mano
-        gfx::shadowRect(bx, by, 160, 40, 10, 8);
-        if (dg.script) {
-            drawHat(dg.sc, -1, bx, by, false);
-            drawBody(dg.sc.body, bx, by + HAT, false);
-        } else {
-            std::vector<Block> tmp{dg.blk};
-            drawBlock(tmp, 0, bx, by, false);
-        }
+        if (dg.script) drawScript(dg.sc, -1, bx, by, false, false);
+        else { std::vector<Block> tmp{dg.blk}; drawBlock(tmp, 0, bx, by, false); }
         if (!in.down[0]) {
-            if (in.mx < PW) {
+            if (hot) {
                 ui::toast("Borrado");
             } else if (dg.script) {
                 dg.sc.x = bx - ox; dg.sc.y = by - oy;
                 a.scripts.push_back(dg.sc);
+                selScript = (int)a.scripts.size() - 1;
             } else if (const Slot* s = nearestSlot(bx, by)) {
                 s->body->insert(s->body->begin() + s->idx, dg.blk);
             } else if (dg.fromBody) {
                 dg.fromBody->insert(dg.fromBody->begin() + std::min(dg.fromIdx, dg.fromBody->size()), dg.blk);
-                ui::toast("Pega el bloque debajo de otro bloque");
+                ui::toast("Pon el bloque debajo de otro bloque");
+            } else if (!a.scripts.empty()) {
+                a.scripts[std::max(0, selScript)].body.push_back(dg.blk);
             } else {
-                ui::toast(a.scripts.empty() ? "Primero pon un bloque amarillo de Eventos" : "Pega el bloque debajo de un evento amarillo");
+                ui::toast("Primero pon un evento verde (por ejemplo \"Al empezar\")");
             }
             dirty = true;
             dg = Drag();
         }
     }
 
-    // ----- barra de arriba (como Forja 2D) -----
-    gfx::rect(0, 0, W, TOP, teal());
-    gfx::rect(0, TOP - 3, W, 3, black());
-    if (ui::button(12, 11, 64, 42, "", mint(), black(), "i_back")) result = Close;
-    gfx::rect(88, 9, 48, 48, hex(0x16374A), 10, 2, black());
-    world::drawAssetThumb(p, a, 90, 11, 44, 0x16374A);
-    if (ui::textField("assetname", 146, 13, 210, 40, a.name, "Nombre")) dirty = true;
-    gfx::icon("u_script", 372, 15, 36);
-    gfx::text(414, 22, "Bloques de Forja", txt(), gfx::S19, true);
-    if (a.kind == Kind::Actor) {
-        const char* teams[] = {"jugador", "enemigo", "npc"};
-        const char* names[] = {"Jugador", "Enemigo", "NPC"};
-        float tx = 620;
-        gfx::text(tx, 24, "Es:", Col(1, 1, 1, 0.75f), gfx::S16);
-        tx += 34;
-        for (int i = 0; i < 3; i++) {
-            const bool on = a.team == teams[i];
-            const float bw = gfx::textWidth(names[i], gfx::S14, true) + 26;
-            if (ui::button(tx, 15, bw, 36, names[i], on ? blue() : hex(0x16374A), Col(1, 1, 1), "", gfx::S14, true)) { a.team = teams[i]; dirty = true; }
-            tx += bw + 8;
-        }
+    // ----- barra negra de arriba: volver, deshacer / rehacer y el nombre -----
+    gfx::rect(0, 0, W, TOP, black());
+    if (ui::button(10, 8, 64, 40, "", mint(), black(), "i_back")) result = Close;
+    auto doUndo = [&]() { if (undoStack.empty()) return; redoStack.push_back(a.scripts); a.scripts = undoStack.back(); undoStack.pop_back(); editing = nullptr; dd.open = false; dirty = true; };
+    auto doRedo = [&]() { if (redoStack.empty()) return; undoStack.push_back(a.scripts); a.scripts = redoStack.back(); redoStack.pop_back(); editing = nullptr; dd.open = false; dirty = true; };
+    // las flechas azules de deshacer y rehacer (como en Forja 2D)
+    const Col ua = undoStack.empty() ? hex(0x00AAFF).alpha(0.35f) : hex(0x00AAFF), ra = redoStack.empty() ? hex(0x00AAFF).alpha(0.35f) : hex(0x00AAFF);
+    gfx::icon("i_deshacer", W * 0.5f - 44, 14, 28, Col(1, 1, 1, ua.a));
+    gfx::iconFlipped("i_deshacer", W * 0.5f + 16, 14, 28, Col(1, 1, 1, ra.a));
+    if (ui::clicked(W * 0.5f - 50, 6, 40, 44)) doUndo();
+    if (ui::clicked(W * 0.5f + 10, 6, 40, 44)) doRedo();
+    if (in.ctrl && in.keyPressed == 'Z' && !ui::anyFieldFocused()) doUndo();
+    if (in.ctrl && in.keyPressed == 'Y' && !ui::anyFieldFocused()) doRedo();
+    {
+        const std::string rest = " · Bloques de Forja";
+        const float rw = gfx::textWidth(rest, gfx::S14), nw = gfx::textWidth(a.name, gfx::S14, true);
+        const float tx = W - 14 - rw - nw, ty = (TOP - gfx::lineHeight(gfx::S14)) * 0.5f;
+        gfx::text(tx, ty, a.name, Col(1, 1, 1), gfx::S14, true);
+        gfx::text(tx + nw, ty, rest, hex(0xBBBBBB), gfx::S14);
     }
-    if (ui::button(W - 150, 11, 136, 44, "Probar", mint(), black(), "i_play", gfx::S16, true)) result = Play;
-    if (ui::button(W - 300, 11, 140, 44, "Recurso", propsOpen ? blue() : hex(0x16374A), Col(1, 1, 1), "i_gear", gfx::S16, true)) { propsOpen = !propsOpen; confirmDelete = false; }
+
+    // ----- columna de botones de la derecha (Ajustes, Guardar, Probar) -----
+    {
+        float by = TOP + (canvasB - TOP) * 0.18f;
+        if (ui::sideButton(colX, by, 60, 60, "i_gear", "Ajustes", mint(), propsOpen)) { propsOpen = !propsOpen; confirmDelete = false; }
+        by += 68;
+        if (ui::sideButton(colX, by, 60, 60, "i_save", "Guardar")) result = Save;
+        by += 68;
+        if (ui::sideButton(colX, by, 60, 60, "i_play", "Probar")) result = Play;
+    }
 
     // ----- ajustes del recurso: tamaño, luz, modelo 3D, animaciones, borrar -----
     if (propsOpen) {
-        const float pw = 380, px = W - pw - 14, py = TOP + 12, ph = H - TOP - 26;
+        const float pw = 380, px = colX - pw - 12, py = TOP + 12, ph = std::max(300.f, canvasB - TOP - 24);
         if (ui::hover(px, py, pw, ph)) ui::useMouse();
         gfx::shadowRect(px, py, pw, ph, 16);
         gfx::rect(px, py, pw, ph, sheet(), 16, 3, black());
         gfx::rect(px + 18, py + 16, 120, 120, card(), 12);
         world::drawAssetThumb(p, a, px + 18, py + 16, 120, 0x333336);
-        gfx::text(px + 152, py + 24, gfx::ellipsize(a.name, pw - 170, gfx::S19, true), txt(), gfx::S19, true);
-        gfx::text(px + 152, py + 54, kindName(a.kind), dim(), gfx::S16);
-        if (!a.team.empty()) gfx::text(px + 152, py + 78, a.team, dim(), gfx::S14);
+        if (ui::textField("assetname", px + 152, py + 18, pw - 170, 38, a.name, "Nombre")) dirty = true;
+        gfx::text(px + 152, py + 64, kindName(a.kind), dim(), gfx::S16);
+        if (a.kind == Kind::Actor) {
+            const char* teams[] = {"jugador", "enemigo", "npc"};
+            const char* names[] = {"Jugador", "Enemigo", "NPC"};
+            float tx = px + 152;
+            for (int i = 0; i < 3; i++) {
+                const bool on = a.team == teams[i];
+                const float bw = gfx::textWidth(names[i], gfx::S14, true) + 16;
+                if (ui::button(tx, py + 94, bw, 32, names[i], on ? blue() : card(), on ? Col(1, 1, 1) : txt(), "", gfx::S14, true)) { a.team = teams[i]; dirty = true; }
+                tx += bw + 4;
+            }
+        }
         // la lista de componentes se mueve con la rueda si no cabe
         static float propScroll = 0;
         if (ui::hover(px, py + 150, pw, ph - 220) && in.wheel != 0) propScroll = std::min(0.f, propScroll + in.wheel * 50);
@@ -607,6 +725,7 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
         float h = opts.size() * rh + 10;
         float x = std::min(dd.x, W - w - 8), y = dd.y;
         if (y + h > H - 8) y = std::max(TOP, H - 8 - h);
+        if (h > H - TOP - 16) { h = H - TOP - 16; y = TOP + 8; }
         gfx::shadowRect(x, y, w, h, 12);
         gfx::rect(x, y, w, h, sheet(), 12, 2.5f, black());
         for (size_t i = 0; i < opts.size(); i++) {

@@ -43,6 +43,7 @@ void art(int index, float x, float y, float w, float h, Col tint = Col());
 GLuint artAtlasTexture();                           // para el 3D: todas las texturas en una tira
 void artAtlasUV(int index, float& u0, float& v0, float& u1, float& v1);
 void logo(float x, float y, float size);
+void iconFlipped(const std::string& name, float x, float y, float size, Col tint = Col());   // espejado (rehacer)
 void image(GLuint tex, float x, float y, float w, float h, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1, Col tint = Col());
 
 // recorte

@@ -12,11 +12,19 @@ struct MVert { float x, y, z, nx, ny, nz, u, v, r, g, b, a; };
 namespace model {
 
 struct Tex { Image img; unsigned gl = 0; };
-struct Mat { float col[4] = {1, 1, 1, 1}; int tex = -1; bool blend = false; };
+struct Mat {
+    float col[4] = {1, 1, 1, 1};
+    int tex = -1;
+    bool blend = false;
+    // PBR: relieve (normal map), metal y rugosidad, y lo que brilla solo (emisivo)
+    int normalTex = -1, mrTex = -1, emTex = -1;
+    float metal = 0, rough = 1, emissive[3] = {0, 0, 0};
+};
 struct Prim {
     std::vector<MVert> verts;          // triángulos sueltos (de a 3)
     std::vector<int> joints;           // 4 por vértice (si tiene huesos)
     std::vector<float> weights;
+    std::vector<float> tangents;       // 4 por vértice (para el relieve)
     int mat = -1;
 };
 struct Node {

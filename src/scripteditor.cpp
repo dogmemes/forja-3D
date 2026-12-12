@@ -10,13 +10,14 @@
 #include "model.h"
 #include "packager.h"
 #include "plat.h"
+#include "sound.h"
 #include "world.h"
 
 using namespace theme;
 
 namespace {
 
-const float TOP = 66, PW = 350, CATW = 86, ROW = 44, HAT = 54, ARM = 20, FOOT = 22, EMPTYK = 26;
+const float TOP = 66, PW = 350, CATW = 86, ROW = 44, HAT = 54, ARM = 20, FOOT = 22, EMPTYK = 26, MID = 34;
 
 std::string assetId;
 int cat = 0;
@@ -83,12 +84,14 @@ float rowWidth(const std::vector<std::string>& args, const blocks::Def& d) {
         }
     }
     if (d.hat) w += 26;   // lugar para la flechita del evento
+    if (std::string(d.op) == "forever") w += 30;
     return std::max(w + 16, d.hat ? 170.f : 110.f);
 }
 
 float measureBody(const std::vector<Block>& body);
 float measureBlock(const Block& b) {
     const blocks::Def* d = blocks::find(b.op);
+    if (d && d->wraps2) return ROW + std::max(EMPTYK, measureBody(b.kids)) + MID + std::max(EMPTYK, measureBody(b.kids2)) + FOOT;
     if (d && d->wraps) return ROW + std::max(EMPTYK, measureBody(b.kids)) + FOOT;
     return ROW;
 }
@@ -149,7 +152,21 @@ float drawBlock(std::vector<Block>& body, size_t idx, float x, float y, bool int
     const Col c = blocks::color(*d);
     const float w = rowWidth(b.args, *d);
     float h = ROW;
-    if (d->wraps) {
+    if (d->wraps2) {
+        // Si / si no: dos huecos
+        const float k1 = std::max(EMPTYK, measureBody(b.kids)), k2 = std::max(EMPTYK, measureBody(b.kids2));
+        h = ROW + k1 + MID + k2 + FOOT;
+        const float my = y + ROW + k1, fy = my + MID + k2;
+        gfx::rect(x, y + ROW - 6, ARM, h - ROW - FOOT + 12, c, 0, 2.5f, black());
+        gfx::rect(x, my, std::max(w, 150.f), MID, c, 8, 2.5f, black());
+        gfx::rect(x, fy, std::max(w, 150.f), FOOT, c, 10, 2.5f, black());
+        gfx::rect(x, y, w, ROW, c, 10, 2.5f, black());
+        gfx::rect(x + 2.5f, y + ROW - 10, ARM - 5, h - ROW - FOOT + 16, c);
+        for (float jy : {y + ROW, my, my + MID, fy}) gfx::rect(x + ARM - 2.5f, jy - 2.5f, 26, 5, c);
+        gfx::text(x + 14, my + (MID - gfx::lineHeight(gfx::S16)) * 0.5f, "si no", black(), gfx::S16, true);
+        if (b.kids.empty()) gfx::rect(x + ARM + 6, y + ROW + 4, 90, EMPTYK - 8, Col(0, 0, 0, 0.18f), 6);
+        if (b.kids2.empty()) gfx::rect(x + ARM + 6, my + MID + 4, 90, EMPTYK - 8, Col(0, 0, 0, 0.18f), 6);
+    } else if (d->wraps) {
         const float kh = std::max(EMPTYK, measureBody(b.kids));
         h = ROW + kh + FOOT;
         gfx::rect(x, y + ROW - 6, ARM, kh + 12, c, 0, 2.5f, black());
@@ -167,7 +184,10 @@ float drawBlock(std::vector<Block>& body, size_t idx, float x, float y, bool int
     if (interactive && !dg.on && ui::input().pressed[0] && ui::hover(x, y, w, ROW) && !slotPress) {
         pressBody = &body; pressIdx = idx; pressBX = x; pressBY = y;
     }
-    if (d->wraps) drawBody(b.kids, x + ARM, y + ROW, interactive);
+    if (d->wraps) {
+        drawBody(b.kids, x + ARM, y + ROW, interactive);
+        if (d->wraps2) drawBody(b.kids2, x + ARM, y + ROW + std::max(EMPTYK, measureBody(b.kids)) + MID, interactive);
+    }
     return h;
 }
 
@@ -223,13 +243,17 @@ void drawPalette(float H, Asset& a) {
         if (ui::clicked(6, y - 4, CATW - 12, 72)) cat = i;
     }
     gfx::text(CATW + 16, TOP + 14, cats[cat].name, txt(), gfx::S19, true);
-    float y = TOP + 52;
+    // la lista se mueve con la rueda si no cabe
+    static float palScroll[8] = {};
+    if (in.mx > CATW && in.mx < PW && in.my > TOP && in.wheel != 0) palScroll[cat] = std::min(0.f, palScroll[cat] + in.wheel * 60);
+    gfx::pushClip(CATW + 1, TOP + 44, PW - CATW - 3, H - TOP - 44);
+    float y = TOP + 52 + palScroll[cat];
     for (const blocks::Def& d : blocks::defs()) {
         if (d.cat != cat) continue;
         Block b = blocks::make(d);
         const float x = CATW + 16;
         const float w = rowWidth(b.args, d);
-        float h = d.hat ? HAT : (d.wraps ? ROW + EMPTYK + FOOT : ROW);
+        float h = d.hat ? HAT : (d.wraps2 ? ROW + EMPTYK * 2 + MID + FOOT : (d.wraps ? ROW + EMPTYK + FOOT : ROW));
         // dibujo del bloque de muestra
         std::vector<Block> tmp{b};
         if (d.hat) {
@@ -246,12 +270,18 @@ void drawPalette(float H, Asset& a) {
         }
         y += h + 14;
     }
+    gfx::popClip();
+    {   // que no se pase de largo
+        const float total = y - (TOP + 52 + palScroll[cat]);
+        palScroll[cat] = std::max(palScroll[cat], std::min(0.f, (H - TOP - 60) - total));
+    }
     (void)a;
 }
 
 }  // namespace
 
 void scripteditor::showProps(bool on) { propsOpen = on; }
+void scripteditor::setCategory(int c) { cat = c; }
 
 bool scripteditor::texSlot(Project& p, const char* label, std::string& rel, float x, float y, float size, bool optional) {
     bool changed = false;
@@ -430,7 +460,12 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
         gfx::text(px + 152, py + 24, gfx::ellipsize(a.name, pw - 170, gfx::S19, true), txt(), gfx::S19, true);
         gfx::text(px + 152, py + 54, kindName(a.kind), dim(), gfx::S16);
         if (!a.team.empty()) gfx::text(px + 152, py + 78, a.team, dim(), gfx::S14);
-        float y = py + 156;
+        // la lista de componentes se mueve con la rueda si no cabe
+        static float propScroll = 0;
+        if (ui::hover(px, py + 150, pw, ph - 220) && in.wheel != 0) propScroll = std::min(0.f, propScroll + in.wheel * 50);
+        gfx::pushClip(px + 2, py + 146, pw - 4, ph - 214);
+        float y = py + 156 + propScroll;
+        const float yStart = y;
         auto stepper = [&](const char* label, float& v, float step, float lo, float hi, const char* zero) {
             gfx::text(px + 18, y + 10, label, txt(), gfx::S16);
             if (ui::iconButton(px + pw - 170, y, 40, "m_minus", card(), false, txt())) { v = std::max(lo, v - step); dirty = true; world::markDirty(); }
@@ -442,6 +477,26 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
         };
         if (a.kind != Kind::Tile) stepper("Alto (en bloques)", a.size, 0.25f, 0.25f, 20.f, nullptr);
         stepper("Luz alrededor", a.light, 1.f, 0.f, 16.f, "no");
+        if (a.kind == Kind::Actor) {
+            stepper("Vida (golpes que aguanta)", a.hp, 1.f, 1.f, 100.f, nullptr);
+            stepper("Daño que hace", a.damage, 1.f, 0.f, 20.f, "nada");
+            stepper("Velocidad", a.speed, 0.5f, 0.f, 20.f, "normal");
+            // sonido al morir: toca para cambiar
+            gfx::text(px + 18, y + 10, "Sonido al morir", txt(), gfx::S16);
+            std::vector<std::string> opts = {""};
+            for (const std::string& n : sound::names()) opts.push_back(n);
+            for (const std::string& f : p.sounds) opts.push_back(f);
+            const std::string shownS = a.deathSound.empty() ? "ninguno" : (a.deathSound.find('/') != std::string::npos ? blocks::soundName(a.deathSound) : a.deathSound);
+            if (ui::button(px + pw - 170, y, 152, 38, shownS, card(), txt(), "", gfx::S14, true)) {
+                size_t k = 0;
+                for (size_t q = 0; q < opts.size(); q++) if (opts[q] == a.deathSound) k = q;
+                a.deathSound = opts[(k + 1) % opts.size()];
+                if (!a.deathSound.empty()) sound::play(a.deathSound.find('/') != std::string::npos ? p.filePath(a.deathSound) : a.deathSound);
+                dirty = true;
+            }
+            y += 52;
+        }
+        if (a.kind == Kind::Weapon) stepper("Daño que hace", a.damage, 1.f, 1.f, 20.f, nullptr);
         if (a.kind == Kind::Tile) {
             gfx::text(px + 18, y + 6, "Tu textura (PNG o JPG)", dim(), gfx::S14);
             y += 30;
@@ -466,6 +521,21 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
                 fx -= bw;
                 const bool on = a.physics == opts[i];
                 if (ui::button(fx, y + 2, bw, 36, names[i], on ? blue() : card(), on ? Col(1, 1, 1) : txt(), "", gfx::S14, true)) { a.physics = opts[i]; dirty = true; }
+                fx -= 6;
+            }
+            y += 50;
+        }
+        if ((a.kind == Kind::Deco || a.kind == Kind::Prop) && !a.model.empty() && a.physics.empty()) {
+            // con qué choca: la forma real del modelo (se puede caminar encima), una caja, o nada
+            gfx::text(px + 18, y + 10, "Colisión", txt(), gfx::S16);
+            const char* opts[] = {"", "caja", "no"};
+            const char* names[] = {"Forma", "Caja", "No"};
+            float fx = px + pw - 18;
+            for (int i = 2; i >= 0; i--) {
+                const float bw = gfx::textWidth(names[i], gfx::S14, true) + 24;
+                fx -= bw;
+                const bool on = a.collide == opts[i];
+                if (ui::button(fx, y + 2, bw, 36, names[i], on ? blue() : card(), on ? Col(1, 1, 1) : txt(), "", gfx::S14, true)) { a.collide = opts[i]; dirty = true; }
                 fx -= 6;
             }
             y += 50;
@@ -504,6 +574,11 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
                     gfx::text(px + 18, y + 20, "(o idle, walk, jump). Otra: bloque \"Animar\".", dim(), gfx::S14);
                 }
             }
+        }
+        gfx::popClip();
+        {   // no pasarse de largo al bajar
+            const float total = y + 60 - yStart;
+            propScroll = std::max(propScroll, std::min(0.f, (ph - 214) - total));
         }
         if (ui::button(px + 18, py + ph - 58, pw - 36, 42, confirmDelete ? "¿Seguro? Toca otra vez" : "Borrar este recurso", red(), black(), "i_trash", gfx::S16, true)) {
             if (!confirmDelete) confirmDelete = true;
@@ -550,7 +625,15 @@ scripteditor::Result scripteditor::frame(Project& p, float W, float H, bool& dir
             }
             gfx::text(tx, ry + (rh - gfx::lineHeight(gfx::S16)) * 0.5f, opts[i].second, txt(), gfx::S16);
             if (ui::clicked(x + 4, ry, w - 8, rh)) {
-                if (dd.target && !opts[i].first.empty()) { *dd.target = opts[i].first; dirty = true; }
+                if (opts[i].first == "#importar") {
+                    const bool music = dd.type == 'U';
+                    const std::string f = plat::pickFile(music ? "Elige tu música" : "Elige tu sonido", music ? "Audio (*.mp3, *.wav)" : "Sonido (*.wav)", music ? "*.mp3;*.wav" : "*.wav");
+                    std::string rel, err;
+                    if (!f.empty()) {
+                        if (packager::importSound(p, f, rel, err)) { if (dd.target) *dd.target = rel; dirty = true; }
+                        else ui::toast(err);
+                    }
+                } else if (dd.target && !opts[i].first.empty()) { *dd.target = opts[i].first; dirty = true; }
                 dd.open = false;
             }
         }

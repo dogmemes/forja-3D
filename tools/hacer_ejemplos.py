@@ -123,3 +123,57 @@ for y in range(32):
         top.putpixel((x, y), (70, 70, 80) if d > 14.5 else ((255, 220, 120) if d < 5 else (180 + n, 120 + n, 235 + n)))
 top.save(os.path.join(OUT, "cristal_arriba.png"))
 print("texturas ok")
+
+# ---------- cubo con material PBR: relieve (normal map), metal/rugosidad y emisivo ----------
+def png_bytes(im):
+    b = io.BytesIO(); im.save(b, "PNG"); return b.getvalue()
+N = 64
+base = Image.new("RGB", (N, N)); nrm = Image.new("RGB", (N, N)); mr = Image.new("RGB", (N, N)); em = Image.new("RGB", (N, N))
+for y in range(N):
+    for x in range(N):
+        edge = x < 6 or y < 6 or x >= N - 6 or y >= N - 6
+        stripe = 28 <= y < 36
+        base.putpixel((x, y), (190, 150, 60) if edge else ((40, 40, 48) if stripe else (120, 70, 40)))
+        # relieve: remaches en el borde y tablas
+        nx, ny = 0.0, 0.0
+        for cx, cy in ((10, 10), (54, 10), (10, 54), (54, 54)):
+            dx, dy = x - cx, y - cy
+            if dx * dx + dy * dy < 16: nx, ny = dx / 4.0, dy / 4.0
+        if not edge and (y % 16) in (0, 1): ny = -0.8 if y % 16 == 0 else 0.8
+        l = (1 + nx * nx + ny * ny) ** 0.5
+        nrm.putpixel((x, y), (int((nx / l * 0.5 + 0.5) * 255), int((-ny / l * 0.5 + 0.5) * 255), int((1 / l * 0.5 + 0.5) * 255)))
+        mr.putpixel((x, y), (0, 60 if edge else 220, 255 if edge else 0))        # G = rugosidad, B = metal
+        em.putpixel((x, y), (40, 255, 200) if stripe and 8 < x < N - 8 else (0, 0, 0))
+imgs = [png_bytes(i) for i in (base, nrm, mr, em)]
+P2, N2, T2, I2 = [], [], [], []
+for n, quad in box(0, 0, 0, 1, 1, 1):
+    b0 = len(P2)
+    for k, p in enumerate(quad):
+        P2.append(p); N2.append(n); T2.append(((0, 1, 1, 0)[k], (1, 1, 0, 0)[k]))
+    I2.extend([b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3])
+blob = io.BytesIO(); views = []; accs = []
+aP = acc("<3f", P2, 5126, "VEC3", len(P2), 34962, True)
+aN = acc("<3f", N2, 5126, "VEC3", len(N2), 34962)
+aT = acc("<2f", T2, 5126, "VEC2", len(T2), 34962)
+aI = acc("<H", I2, 5123, "SCALAR", len(I2), 34963)
+img_views = []
+for data in imgs:
+    off = blob.tell(); blob.write(data)
+    while blob.tell() % 4: blob.write(b"\0")
+    views.append({"buffer": 0, "byteOffset": off, "byteLength": len(data)}); img_views.append(len(views) - 1)
+binary = blob.getvalue()
+gl = {"asset": {"version": "2.0", "generator": "Forja 3D ejemplos"}, "scene": 0, "scenes": [{"nodes": [0]}],
+      "nodes": [{"name": "cofre", "mesh": 0}],
+      "meshes": [{"primitives": [{"attributes": {"POSITION": aP, "NORMAL": aN, "TEXCOORD_0": aT}, "indices": aI, "material": 0}]}],
+      "images": [{"bufferView": v, "mimeType": "image/png"} for v in img_views],
+      "textures": [{"source": i} for i in range(4)],
+      "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}, "metallicFactor": 1, "roughnessFactor": 1},
+                     "normalTexture": {"index": 1}, "emissiveTexture": {"index": 3}, "emissiveFactor": [1, 1, 1]}],
+      "buffers": [{"byteLength": len(binary)}], "bufferViews": views, "accessors": accs}
+js = json.dumps(gl).encode()
+while len(js) % 4: js += b" "
+with open(os.path.join(OUT, "cofre_pbr.glb"), "wb") as f:
+    f.write(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(binary)))
+    f.write(struct.pack("<II", len(js), 0x4E4F534A)); f.write(js)
+    f.write(struct.pack("<II", len(binary), 0x004E4942)); f.write(binary)
+print("cofre ok")

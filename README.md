@@ -11,7 +11,7 @@
 <p align="center"><img src="docs/editor-mapa.png" alt="El editor de mapas de Forja 3D" width="90%"></p>
 
 > [!NOTE]
-> Forja 3D **v1.2**: las 6 etapas están hechas. Mapas en 3D, Probar, Bloques de Forja, Datos, UI, **tus modelos 3D** (.glb .gltf .obj con texturas, huesos y animaciones), luces y sombras, agua, partículas, sonidos y **exportar tu juego a .exe**.
+> Forja 3D **v1.3**: las 6 etapas están hechas. Mapas en 3D, Probar, Bloques de Forja, Datos, UI, **tus modelos 3D** (.glb .gltf .obj con texturas, huesos y animaciones), luces y sombras, agua, partículas, sonidos y **exportar tu juego a .exe**.
 
 ## Descargar
 En [Actions](https://github.com/dogmemes/forja-3D/actions/workflows/windows.yml), abre la última compilación con ✅ y descarga **Forja3D-Windows**. Es un solo `Forja3D.exe`, no se instala.
@@ -55,6 +55,23 @@ En el panel de abajo toca **Añadir**: elige un dibujo o **trae tu modelo** (.gl
 ### Luces, sombras y agua
 Sombras del sol de verdad, hora del día (**día, tarde, noche** con estrellas), antorchas que alumbran, agua con olas donde se nada, partículas y sonidos (moneda, salto, golpe, disparo, ganar...). En **Ajustes** de la escena.
 <p align="center"><img src="docs/noche.png" alt="De noche" width="90%"></p>
+
+### Más poder, igual de simple (1.3)
+- **Bloques nuevos** (más de 70 en total):
+  - **Eventos**: Al recibir el mensaje, Al recibir daño, Al tocar el suelo.
+  - **Control**: Si / si no, Si el jugador está cerca, Si está en el suelo, Si está en el agua, Con probabilidad %, Repetir hasta que, Esperar hasta que, Detener estos bloques, Enviar el mensaje.
+  - **Datos**: Fijar con operación (+ − × ÷ resto), Guardar la partida, Cargar la partida.
+  - **Movimiento**: Buscar el camino al jugador (rodea paredes y sube escalones), Llevar al jugador a.
+  - **Apariencia**: Curarse, Quitarse vida.
+  - **Escena**: Poner música, Parar la música, Velocidad del juego (cámara lenta).
+- **Componentes** del recurso: vida (golpes que aguanta), daño que hace, velocidad, sonido al morir y colisión (forma / caja / no).
+- **Colisión con la forma real** de tus modelos: casas, rampas y árboles se pueden pisar y no se atraviesan (también las cajas con física).
+- **Enemigos que buscan el camino** (A*) en primera persona y vista desde arriba.
+- **Materiales PBR**: relieve (normal map), metal y rugosidad con brillo, y emisivo (brilla en la oscuridad). Ejemplo: `ejemplos/cofre_pbr.glb`.
+- **Tus sonidos y música**: en el bloque Sonar o Poner música, "+ Traer mi sonido" (.wav) o música (.mp3/.wav).
+- **Mapas grandes**: el mapa va en pedazos de 16×16×16; al pintar solo se rehace lo tocado y no se dibuja lo que no se ve.
+
+<p align="center"><img src="docs/bloques-control.png" alt="Bloques de control" width="45%"> <img src="docs/pbr-noche.png" alt="Material PBR de noche" width="45%"></p>
 
 ### Física, ragdolls y animación (1.2)
 - **Física de verdad** (motor propio): cajas que ruedan, se empujan y se apilan, pelotas que botan y ruedan. En el engranaje de un recurso → **Recurso** → *Física: Caja / Pelota*. Vienen de fábrica una **Caja** y una **Pelota**.

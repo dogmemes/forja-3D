@@ -251,5 +251,33 @@ void plat::playWav(const std::string& wav) {
     PlaySoundW((LPCWSTR)wav.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
+bool forjaReadPacked(const std::string& path, std::string& out);   // files.cpp
+
+// la música va por MCI (sirve para .mp3 y .wav y suena junto a los efectos)
+static bool musicOpen = false;
+void plat::stopMusic() {
+    if (musicOpen) { mciSendStringW(L"close forjamusica", nullptr, 0, nullptr); musicOpen = false; }
+}
+void plat::playMusic(const std::string& path) {
+    stopMusic();
+    std::string file = path;
+    if (path.rfind("@/", 0) == 0) {
+        // juego exportado: la música viene adentro del .exe, se copia a una carpeta temporal
+        std::string bytes;
+        if (!forjaReadPacked(path, bytes)) return;
+        wchar_t tmp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp);
+        const size_t slash = path.find_last_of('/');
+        file = narrow(tmp) + "forja_" + path.substr(slash + 1);
+        writeFile(file, bytes);
+    }
+    std::wstring w = wide(file);
+    for (wchar_t& c : w) if (c == L'/') c = L'\\';
+    const std::wstring open = L"open \"" + w + L"\" type mpegvideo alias forjamusica";
+    if (mciSendStringW(open.c_str(), nullptr, 0, nullptr) != 0) return;
+    musicOpen = true;
+    mciSendStringW(L"play forjamusica repeat", nullptr, 0, nullptr);
+}
+
 int main(int, char**);
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) { return main(0, nullptr); }

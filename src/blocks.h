@@ -15,7 +15,7 @@ const std::vector<Category>& categories();
 
 // tipos de casilla:
 //  N número (o el nombre de una variable)   T texto (con {variable})   V variable   A recurso u "jugador"
-//  K tecla   D dirección   C comparación   S escena   R dibujo   P color   M sonido   H hora
+//  K tecla   D dirección   C comparación   S escena   R dibujo   P color   M sonido   H hora   O operación   U música
 struct Def {
     const char* op;
     int cat;
@@ -24,6 +24,7 @@ struct Def {
     std::vector<const char*> defaults;
     bool hat = false;                  // bloque amarillo de evento (va arriba)
     bool wraps = false;                // tiene un hueco adentro (Repetir, Si, Por siempre)
+    bool wraps2 = false;               // y un segundo hueco ("si no")
 };
 const std::vector<Def>& defs();
 const Def* find(const std::string& op);
@@ -33,5 +34,6 @@ Col color(const Def& d);
 std::vector<std::pair<std::string, std::string>> options(char type, const Project& p);
 std::string shown(char type, const std::string& value, const Project& p);   // cómo se ve un valor guardado
 
-Block make(const Def& d);              // bloque nuevo con sus valores por defecto
+Block make(const Def& d);
+std::string soundName(const std::string& rel);   // "sonidos/salto.wav" -> "salto"              // bloque nuevo con sus valores por defecto
 }

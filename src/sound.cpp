@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 #include "plat.h"
+#include "files.h"
 
 namespace {
 const int RATE = 22050;
@@ -67,6 +68,12 @@ const std::vector<std::string>& sound::names() {
 
 void sound::play(const std::string& name) {
     auto it = bank.find(name);
-    if (it == bank.end()) it = bank.emplace(name, make(name)).first;
+    if (it == bank.end()) {
+        std::string data;
+        // tu sonido (.wav del proyecto) o uno hecho con ondas
+        if (name.find('/') != std::string::npos) { if (!files::read(name, data)) return; }
+        else data = make(name);
+        it = bank.emplace(name, data).first;
+    }
     plat::playWav(it->second);
 }

@@ -44,6 +44,8 @@ bool moveToTrash(const std::string& path);
 long long fileTime(const std::string& path);
 std::string pickFile(const char* title, const char* filterDesc, const char* filterExts); // "" si se canceló
 std::string selfPath();     // la ruta de este mismo programa (para exportar juegos)
-void playWav(const std::string& wav);   // suena un .wav que está en memoria (debe seguir vivo mientras suena)
+void playWav(const std::string& wav);
+void playMusic(const std::string& path);   // música en bucle (.mp3 o .wav), aparte de los sonidos
+void stopMusic();   // suena un .wav que está en memoria (debe seguir vivo mientras suena)
 
 }

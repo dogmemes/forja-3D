@@ -74,6 +74,7 @@ static Json blockJson(const Block& b) {
     for (auto& s : b.args) a.push(s);
     o["args"] = a;
     if (!b.kids.empty()) { Json k = Json::array(); for (auto& c : b.kids) k.push(blockJson(c)); o["kids"] = k; }
+    if (!b.kids2.empty()) { Json k = Json::array(); for (auto& c : b.kids2) k.push(blockJson(c)); o["kids2"] = k; }
     return o;
 }
 static Block blockFrom(const Json& o) {
@@ -81,6 +82,7 @@ static Block blockFrom(const Json& o) {
     b.op = o["op"].str();
     for (size_t i = 0; i < o["args"].size(); i++) b.args.push_back(o["args"][i].str());
     for (size_t i = 0; i < o["kids"].size(); i++) b.kids.push_back(blockFrom(o["kids"][i]));
+    for (size_t i = 0; i < o["kids2"].size(); i++) b.kids2.push_back(blockFrom(o["kids2"][i]));
     return b;
 }
 static void defaultData(Project& p) {
@@ -111,6 +113,11 @@ Json Project::toJson() const {
         if (a.light > 0) o["light"] = a.light;
         if (!a.texture.empty()) o["tex"] = a.texture;
         if (!a.physics.empty()) o["fisica"] = a.physics;
+        if (a.hp != 1) o["vida"] = a.hp;
+        if (a.damage != 1) o["dano"] = a.damage;
+        if (a.speed != 0) o["velocidad"] = a.speed;
+        if (!a.collide.empty()) o["colision"] = a.collide;
+        if (!a.deathSound.empty()) o["sonidoMuerte"] = a.deathSound;
         if (!a.textureTop.empty()) o["texTop"] = a.textureTop;
         if (!a.textureBottom.empty()) o["texBottom"] = a.textureBottom;
         if (!a.scripts.empty()) {
@@ -138,6 +145,9 @@ Json Project::toJson() const {
     Json g = Json::object();
     g["speed"] = cfg.speed; g["jump"] = cfg.jump; g["gravity"] = cfg.gravity; g["cam"] = cfg.camDist; g["help"] = cfg.help;
     j["juego"] = g;
+    Json snd = Json::array();
+    for (auto& x : sounds) snd.push(x);
+    j["sonidos"] = snd;
     Json ss = Json::array();
     for (const Scene& s : scenes) {
         Json o = Json::object();
@@ -180,6 +190,8 @@ Project Project::fromJson(const Json& j) {
         a.team = o["team"].str(); a.size = (float)o["size"].num(1);
         a.model = o["model"].str(); a.light = (float)o["light"].num(0);
         a.physics = o["fisica"].str();
+        a.hp = (float)o["vida"].num(1); a.damage = (float)o["dano"].num(1); a.speed = (float)o["velocidad"].num(0);
+        a.collide = o["colision"].str(); a.deathSound = o["sonidoMuerte"].str();
         a.texture = o["tex"].str(); a.textureTop = o["texTop"].str(); a.textureBottom = o["texBottom"].str();
         for (size_t k = 0; k < o["scripts"].size(); k++) {
             const Json& so = o["scripts"][k];
@@ -203,6 +215,7 @@ Project Project::fromJson(const Json& j) {
         p.cfg.speed = (float)g["speed"].num(5.5); p.cfg.jump = (float)g["jump"].num(13.5); p.cfg.gravity = (float)g["gravity"].num(32);
         p.cfg.camDist = (float)g["cam"].num(12); p.cfg.help = g["help"].boolean(true);
     }
+    for (size_t i = 0; i < j["sonidos"].size(); i++) p.sounds.push_back(j["sonidos"][i].str());
     if (!j.has("vars")) defaultData(p);   // proyectos de antes de la etapa 3
     else {
         for (size_t i = 0; i < j["vars"].size(); i++) p.vars.push_back({j["vars"][i]["name"].str(), j["vars"][i]["value"].num()});

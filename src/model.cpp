@@ -302,6 +302,20 @@ bool loadGltf(model::Model& m, const std::string& path) {
             }
         }
         mat.blend = mt["alphaMode"].str() == "BLEND";
+        auto texOf = [&](const Json& t) -> int {
+            const int ti = t["index"].integer(-1);
+            if (ti < 0) return -1;
+            const int src = J["textures"][ti]["source"].integer(-1);
+            return src >= 0 && (size_t)src < texOfImage.size() ? texOfImage[src] : -1;
+        };
+        if (mt.has("normalTexture")) mat.normalTex = texOf(mt["normalTexture"]);
+        if (pbr.has("metallicRoughnessTexture")) mat.mrTex = texOf(pbr["metallicRoughnessTexture"]);
+        if (mt.has("emissiveTexture")) mat.emTex = texOf(mt["emissiveTexture"]);
+        // si no dice nada de metal, se toma como no-metal (es lo más común en modelos de juegos)
+        mat.metal = (float)pbr["metallicFactor"].num(pbr.has("metallicRoughnessTexture") ? 1.0 : 0.0);
+        mat.rough = (float)pbr["roughnessFactor"].num(1);
+        for (int k = 0; k < 3; k++) mat.emissive[k] = (float)mt["emissiveFactor"][k].num(0);
+        if (mat.emTex >= 0 && mat.emissive[0] + mat.emissive[1] + mat.emissive[2] == 0) mat.emissive[0] = mat.emissive[1] = mat.emissive[2] = 1;
         m.mats.push_back(mat);
     }
     // mallas
@@ -536,6 +550,27 @@ void eachPosed(const model::Model& m, int anim, float time, F f) {
 }
 }  // namespace
 
+// tangentes (para el relieve de los normal maps), una por triángulo
+void computeTangents(model::Prim& p) {
+    p.tangents.assign(p.verts.size() * 4, 0.f);
+    for (size_t i = 0; i + 2 < p.verts.size(); i += 3) {
+        const MVert &a = p.verts[i], &b = p.verts[i + 1], &c = p.verts[i + 2];
+        const V3 e1(b.x - a.x, b.y - a.y, b.z - a.z), e2(c.x - a.x, c.y - a.y, c.z - a.z);
+        const float du1 = b.u - a.u, dv1 = b.v - a.v, du2 = c.u - a.u, dv2 = c.v - a.v;
+        const float det = du1 * dv2 - du2 * dv1;
+        V3 t = std::fabs(det) > 1e-9f ? (e1 * dv2 - e2 * dv1) * (1.f / det) : e1;
+        V3 bt = std::fabs(det) > 1e-9f ? (e2 * du1 - e1 * du2) * (1.f / det) : e2;
+        for (int k = 0; k < 3; k++) {
+            const MVert& v = p.verts[i + k];
+            const V3 n(v.nx, v.ny, v.nz);
+            V3 tt = t - n * dot(n, t);
+            tt = len(tt) > 1e-8f ? norm(tt) : V3(1, 0, 0);
+            const float w = dot(cross(n, tt), bt) < 0 ? -1.f : 1.f;
+            p.tangents[(i + k) * 4] = tt.x; p.tangents[(i + k) * 4 + 1] = tt.y; p.tangents[(i + k) * 4 + 2] = tt.z; p.tangents[(i + k) * 4 + 3] = w;
+        }
+    }
+}
+
 const model::Model& model::get(const std::string& path) {
     auto it = cache.find(path);
     if (it != cache.end()) return it->second;
@@ -545,6 +580,7 @@ const model::Model& model::get(const std::string& path) {
     else if (e == ".gltf" || e == ".glb") m.ok = loadGltf(m, path);
     else m.error = "Formato no soportado (usa .obj, .gltf o .glb)";
     if (m.ok) {
+        for (auto& ps : m.meshes) for (auto& pr : ps) computeTangents(pr);
         if (m.tris == 0) for (auto& ps : m.meshes) for (auto& p : ps) m.tris += (int)p.verts.size() / 3;
         V3 lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
         eachPosed(m, -1, 0, [&](const Prim&, const MVert& v) {

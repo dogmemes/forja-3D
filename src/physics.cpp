@@ -110,6 +110,7 @@ M4 World::xform(int body) const {
 void World::collideWorld(Particle& q) {
     if (!solid) return;
     q.contact = false;
+    if (extra) extra(q);
     const int x0 = (int)std::floor(q.p.x - q.r), x1 = (int)std::floor(q.p.x + q.r);
     const int y0 = (int)std::floor(q.p.y - q.r), y1 = (int)std::floor(q.p.y + q.r);
     const int z0 = (int)std::floor(q.p.z - q.r), z1 = (int)std::floor(q.p.z + q.r);

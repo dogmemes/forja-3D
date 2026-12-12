@@ -211,4 +211,6 @@ std::string plat::selfPath() {
     return n > 0 ? std::string(b, (size_t)n) : std::string();
 }
 
-void plat::playWav(const std::string&) {}   // en Linux (solo para probar) no suena
+void plat::playWav(const std::string&) {}
+void plat::playMusic(const std::string&) {}
+void plat::stopMusic() {}   // en Linux (solo para probar) no suena

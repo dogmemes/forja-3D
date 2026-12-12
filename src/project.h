@@ -18,6 +18,7 @@ struct Block {
     std::string op;                    // "walk", "say", "if"... (ver blocks.h)
     std::vector<std::string> args;     // lo escrito en las casillas blancas
     std::vector<Block> kids;           // lo de adentro (Repetir, Si, Por siempre)
+    std::vector<Block> kids2;          // lo de "si no" (en Si / si no)
 };
 struct Script {
     std::string event = "start";       // el bloque amarillo de arriba
@@ -37,6 +38,12 @@ struct Asset {
     // tiles con tu propia textura (rutas dentro del proyecto, ej. "texturas/ladrillo.png")
     std::string texture, textureTop, textureBottom;
     std::string physics;               // "", "caja" o "pelota": rueda, se empuja y se apila
+    // componentes (como en Unity, pero simples)
+    float hp = 1;                      // vida: cuántos golpes aguanta
+    float damage = 1;                  // cuánta vida le quita al jugador
+    float speed = 0;                   // velocidad propia (0 = la de siempre)
+    std::string collide;               // modelos: "" = forma real (Deco/Prop), "caja", "no"
+    std::string deathSound;            // sonido al morir
     bool customTile() const { return kind == Kind::Tile && !texture.empty(); }
 };
 
@@ -93,6 +100,7 @@ struct Project {
     std::vector<Var> vars;
     std::vector<HudItem> hud;
     GameCfg cfg;
+    std::vector<std::string> sounds;   // tus sonidos y músicas ("sonidos/salto.wav")
     long long updated = 0;
 
     const Asset* asset(const std::string& id) const;

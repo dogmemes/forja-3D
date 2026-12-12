@@ -287,7 +287,7 @@ void drawHub(float W, float H) {
         if (ui::clicked(12, ny, SW - 27, 44)) hubPage = i;
         ny += 50;
     }
-    gfx::text(20, H - 34, "Forja 3D · v1.2", dim(), gfx::S14);
+    gfx::text(20, H - 34, "Forja 3D · v1.3", dim(), gfx::S14);
 
     // contenido
     const float X = SW + 28, CW = W - X - 28;
@@ -317,7 +317,7 @@ void drawHub(float W, float H) {
         const float cw = std::min(CW, 760.f);
         gfx::rect(X, 84, cw, 400, sheet(), 16, 2.5f, black());
         gfx::logo(X + 26, 110, 110);
-        gfx::text(X + 160, 120, "Forja 3D 1.2", txt(), gfx::S32, true);
+        gfx::text(X + 160, 120, "Forja 3D 1.3", txt(), gfx::S32, true);
         gfx::text(X + 160, 166, "Hecho por alias", mint(), gfx::S19, true);
         const char* lines[] = {"El hermano en 3D de Forja 2D.",
                                "Todo el código es propio: C++ y OpenGL, sin motores ni librerías de otros.",
@@ -1303,7 +1303,7 @@ void editor::debugOpen(const std::string& what) {
     const bool play = w.rfind("jugar", 0) == 0;
     const bool models = w.find("modelos") != std::string::npos;
     if (models) w = play ? "jugar" : "mapa";
-    if (w == "bloques" || w == "datos" || w == "ui" || w == "jugar" || w == "inspector" || w == "rellenar") w = "mapa";
+    if (w == "bloques" || w == "bloques_control" || w == "datos" || w == "ui" || w == "jugar" || w == "inspector" || w == "rellenar") w = "mapa";
     if (w == "ajustesjuego" || w == "escenamenu") w = "tablero";
     if (w == "jugar_rpg") w = "rpg";
     if (w == "jugar_primera") w = "primera";
@@ -1330,10 +1330,13 @@ void editor::debugOpen(const std::string& what) {
         if (packager::importTexture(cur, ej + "/cristal_lados.png", rel, err)) cr.texture = rel;
         if (packager::importTexture(cur, ej + "/cristal_arriba.png", rel, err)) cr.textureTop = rel;
         cur.assets.push_back(cr);
+        Asset cf; cf.id = "cofre"; cf.name = "Cofre"; cf.kind = Kind::Prop; cf.art = "caja"; cf.size = 1.2f;
+        if (packager::importModel(cur, ej + "/cofre_pbr.glb", rel, err)) cf.model = rel; else std::fprintf(stderr, "cofre: %s\n", err.c_str());
+        cur.assets.push_back(cf);
         Scene& s = *scene();
         for (Object& o : s.objects) if (o.asset == "heroe") o.asset = "robot";
         auto put = [&](const char* a, float x, float y, float z) { Object o; o.id = newId(); o.asset = a; o.pos = V3(x + 0.5f, y, z + 0.5f); s.objects.push_back(o); };
-        put("arbol", 3, 1, -2); put("arbol", 6, 1, 2); put("arbol", 17, 1, -2); put("antorcha", 9, 1, 1); put("antorcha", 2, 1, 1);
+        put("arbol", 3, 1, -2); put("arbol", 6, 1, 2); put("arbol", 17, 1, -2); put("antorcha", 9, 1, 1); put("antorcha", 2, 1, 1); put("cofre", 7, 1, -1);
         for (int x = 14; x <= 15; x++) for (int z = -2; z <= 2; z++) { s.blocks[{x, -1, z}] = "agua"; s.blocks[{x, -2, z}] = "arena"; }
         for (int z = -2; z <= 2; z++) s.blocks[{27, 0, z}] = "piedra";
         for (int x = 4; x <= 6; x++) for (int y = 1; y <= 2; y++) s.blocks[{x, y, -4}] = "cristal";
@@ -1346,6 +1349,7 @@ void editor::debugOpen(const std::string& what) {
         if (what == std::string("anadir_modelos")) { openAddAsset(Kind::Actor); addModel = robot.model; addName = "Robot"; }
     }
     if (what == "bloques") { scripteditor::open("aldeano"); screen = Screen::Script; }
+    if (what == std::string("bloques_control")) { scripteditor::open("aldeano"); scripteditor::setCategory(2); screen = Screen::Script; }
     if (what == std::string("apariencia")) hubPage = 1;
     if (what == std::string("creditos")) hubPage = 2;
     if (what == std::string("inspector") && scene() && !scene()->objects.empty()) { tool = Tool::Select; selectedObject = 0; }

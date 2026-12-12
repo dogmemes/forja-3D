@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <set>
+#include <unordered_map>
 #include "blocks.h"
 #include "model.h"
 #include "physics.h"
@@ -21,8 +22,9 @@ namespace {
 // ---------- lo que está pasando en el juego ----------
 struct Thread {
     const Script* sc = nullptr;
-    struct Frame { const std::vector<Block>* body; size_t pc; int left; bool forever; };
+    struct Frame { const std::vector<Block>* body; size_t pc; int left; bool forever; const Block* until = nullptr; };
     std::vector<Frame> st;
+    const Block* waitCond = nullptr;   // "Esperar hasta que"
     double waitUntil = 0, nextEvery = 0;
     bool running() const { return !st.empty(); }
 };
@@ -43,6 +45,10 @@ struct Ent {
     std::string forceAnim;     // "Animar ..."
     bool swim = false;
     int body = -1;                         // física (caja / pelota)
+    float hp = 1;                          // vida (componente)
+    bool wasGround = false;
+    std::vector<V3> path;                  // camino buscado (A*)
+    double pathAt = -10;
     int anim = -1, prevAnim = -1;          // animación actual y la de antes (para mezclarlas)
     double animStart = 0, prevStart = 0, fadeStart = -10;
 };
@@ -70,6 +76,7 @@ struct Rag {
 };
 std::vector<Rag> rags;
 
+
 Project P;
 Scene S;                       // la escena que se juega (copia: el editor no se toca)
 std::vector<Ent> E;
@@ -87,6 +94,108 @@ std::map<int, bool> keyHit;     // teclas apretadas este cuadro
 
 float GRAV = 32.f, JUMP = 13.5f, SPEED = 5.5f;
 double shakeUntil = 0;
+float timeScale = 1;
+std::vector<std::string> pendingMsgs;     // "Enviar el mensaje"
+
+// ---------- la forma real de los modelos (casas, árboles, rampas...) ----------
+struct Tri { V3 a, b, c, n; };
+std::vector<Tri> tris;
+std::unordered_map<long long, std::vector<int>> triGrid;   // celdas de 2x2x2
+long long tkey(int x, int y, int z) { return ((long long)(x & 0x1FFFFF) << 42) | ((long long)(y & 0x1FFFFF) << 21) | (long long)(z & 0x1FFFFF); }
+
+V3 closestOnTri(V3 p, const Tri& t) {
+    const V3 ab = t.b - t.a, ac = t.c - t.a, ap = p - t.a;
+    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return t.a;
+    const V3 bp = p - t.b;
+    const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return t.b;
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return t.a + ab * (d1 / (d1 - d3));
+    const V3 cp = p - t.c;
+    const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return t.c;
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return t.a + ac * (d2 / (d2 - d6));
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return t.b + (t.c - t.b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    const float den = 1.f / (va + vb + vc);
+    return t.a + ab * (vb * den) + ac * (vc * den);
+}
+
+void addTri(V3 a, V3 b, V3 c) {
+    const V3 n = cross(b - a, c - a);
+    if (len(n) < 1e-8f) return;
+    const int id = (int)tris.size();
+    tris.push_back({a, b, c, norm(n)});
+    const V3 lo(std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}), std::min({a.z, b.z, c.z}));
+    const V3 hi(std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z}));
+    for (int x = (int)std::floor(lo.x / 2); x <= (int)std::floor(hi.x / 2); x++)
+        for (int y = (int)std::floor(lo.y / 2); y <= (int)std::floor(hi.y / 2); y++)
+            for (int z = (int)std::floor(lo.z / 2); z <= (int)std::floor(hi.z / 2); z++) triGrid[tkey(x, y, z)].push_back(id);
+}
+
+void buildCollision(const std::vector<Object>& objs) {
+    tris.clear(); triGrid.clear();
+    for (const Object& o : objs) {
+        const Asset* a = P.asset(o.asset);
+        if (!a || a->model.empty() || !a->physics.empty() || a->collide == "no") continue;
+        if (a->kind != Kind::Deco && a->kind != Kind::Prop) continue;
+        const model::Model& m = model::get(P.modelPath(*a));
+        if (!m.ok) continue;
+        const M4 inst = translate(o.pos) * rotY(o.rotY) * model::fit(m, a->size * o.scale);
+        auto X = [&](const M4& M, V3 p) { return V3(M.at(0, 0) * p.x + M.at(0, 1) * p.y + M.at(0, 2) * p.z + M.at(0, 3), M.at(1, 0) * p.x + M.at(1, 1) * p.y + M.at(1, 2) * p.z + M.at(1, 3), M.at(2, 0) * p.x + M.at(2, 1) * p.y + M.at(2, 2) * p.z + M.at(2, 3)); };
+        if (a->collide == "caja") {
+            const V3 lo = m.lo, hi = m.hi;
+            V3 c[8];
+            for (int i = 0; i < 8; i++) c[i] = X(inst, V3((i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z));
+            const int f[12][3] = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+            for (auto& t : f) addTri(c[t[0]], c[t[1]], c[t[2]]);
+            continue;
+        }
+        std::vector<M4> w;
+        model::pose(m, model::Pose(), w);
+        for (size_t ni = 0; ni < m.nodes.size(); ni++) {
+            const model::Node& nd = m.nodes[ni];
+            if (nd.mesh < 0 || (size_t)nd.mesh >= m.meshes.size()) continue;
+            const M4 M = nd.skin >= 0 ? inst : inst * w[ni];
+            for (const model::Prim& pr : m.meshes[nd.mesh])
+                for (size_t v = 0; v + 2 < pr.verts.size(); v += 3) {
+                    const MVert& A = pr.verts[v]; const MVert& B = pr.verts[v + 1]; const MVert& C = pr.verts[v + 2];
+                    addTri(X(M, V3(A.x, A.y, A.z)), X(M, V3(B.x, B.y, B.z)), X(M, V3(C.x, C.y, C.z)));
+                }
+            if (tris.size() > 200000) break;   // modelos gigantes: suficiente
+        }
+    }
+}
+
+// empuja una esfera fuera de los triángulos; devuelve la normal más "de suelo" que tocó
+bool sphereVsTris(V3& c, float r, V3& floorN, V3* pushOut = nullptr) {
+    if (tris.empty()) return false;
+    bool hit = false;
+    floorN = V3(0, 0, 0);
+    std::vector<int> seen;
+    for (int x = (int)std::floor((c.x - r) / 2); x <= (int)std::floor((c.x + r) / 2); x++)
+        for (int y = (int)std::floor((c.y - r) / 2); y <= (int)std::floor((c.y + r) / 2); y++)
+            for (int z = (int)std::floor((c.z - r) / 2); z <= (int)std::floor((c.z + r) / 2); z++) {
+                auto it = triGrid.find(tkey(x, y, z));
+                if (it == triGrid.end()) continue;
+                for (int id : it->second) {
+                    if (std::find(seen.begin(), seen.end(), id) != seen.end()) continue;
+                    seen.push_back(id);
+                    const V3 q = closestOnTri(c, tris[id]);
+                    V3 d = c - q;
+                    float l = len(d);
+                    if (l >= r) continue;
+                    const V3 n = l > 1e-6f ? d * (1.f / l) : tris[id].n;
+                    c += n * (r - l);
+                    if (pushOut) *pushOut += n * (r - l);
+                    if (n.y > floorN.y) floorN = n;
+                    hit = true;
+                }
+            }
+    return hit;
+}
 
 // ---------- utilidades ----------
 int keyCode(const std::string& k) {
@@ -209,6 +318,7 @@ Ent makeEnt(const Asset* a, V3 pos) {
     // un actor que empieza en el aire (sin bloque abajo) vuela, como el murciélago
     e.fly = e.still || (a->kind == Kind::Actor && !e.player && !solid((int)std::floor(pos.x), (int)std::floor(pos.y - 0.5f), (int)std::floor(pos.z)));
     for (const Script& s : a->scripts) { Thread t; t.sc = &s; e.th.push_back(t); }
+    e.hp = std::max(1.f, a->hp);
     return e;
 }
 
@@ -224,6 +334,12 @@ void loadScene(const std::string& id) {
     E.clear(); spawnQueue.clear();
     PW.clear(); rags.clear();
     PW.solid = [](int x, int y, int z) { return solid(x, y, z); };
+    buildCollision(sp->objects);
+    PW.extra = [](phys::Particle& q) {
+        V3 fn;
+        V3 c = q.p;
+        if (sphereVsTris(c, q.r, fn)) { q.contact = true; q.n = len(c - q.p) > 1e-6f ? norm(c - q.p) : V3(0, 1, 0); q.p = c; }
+    };
     playerIdx = -1;
     for (const Object& o : sp->objects) {
         const Asset* a = P.asset(o.asset);
@@ -286,6 +402,96 @@ void spawnFrom(int i, const std::string& assetId, bool shot) {
 
 bool overlap(const Ent& a, const Ent& b);
 bool keyNow(int k);
+void hurtPlayer(int from);
+void damageEnt(int j, float amount, V3 push);
+
+// comparar: "Si monedas = 5"
+bool compare(const std::vector<std::string>& a) {
+    auto at = [&](size_t k) { return k < a.size() ? a[k] : std::string(); };
+    const double x = vars.count(at(0)) ? vars[at(0)] : num(at(0)), y = num(at(2));
+    const std::string c = at(1);
+    return c == "<" ? x < y : (c == ">" ? x > y : std::fabs(x - y) < 1e-9);
+}
+
+unsigned rngState = 9137;
+double rnd01() { rngState = rngState * 1103515245u + 12345u; return ((rngState >> 8) & 0xffffff) / (double)0x1000000; }
+
+// ---------- buscar el camino (A*) por encima de los bloques ----------
+bool walkable(int x, int y, int z) { return solid(x, y - 1, z) && !solid(x, y, z) && !solid(x, y + 1, z); }
+std::vector<V3> findPath(V3 from, V3 to) {
+    struct Node { int x, y, z; };
+    auto key = [](int x, int y, int z) { return ((long long)(x + 4096) << 26) | ((long long)(y + 512) << 13) | (long long)(z + 4096); };
+    Node s{(int)std::floor(from.x), (int)std::floor(from.y + 0.05f), (int)std::floor(from.z)};
+    Node g{(int)std::floor(to.x), (int)std::floor(to.y + 0.05f), (int)std::floor(to.z)};
+    if (std::abs(s.x - g.x) + std::abs(s.z - g.z) > 60) return {};
+    std::map<long long, float> cost;
+    std::map<long long, long long> came;
+    std::map<long long, Node> nodes;
+    std::vector<std::pair<float, long long>> open;
+    auto h = [&](const Node& n) { return std::sqrt((float)((n.x - g.x) * (n.x - g.x) + (n.z - g.z) * (n.z - g.z))) + std::abs(n.y - g.y) * 0.5f; };
+    const long long sk = key(s.x, s.y, s.z);
+    cost[sk] = 0; nodes[sk] = s;
+    open.push_back({h(s), sk});
+    long long best = sk;
+    float bestH = h(s);
+    int expanded = 0;
+    while (!open.empty() && expanded < 3000) {
+        std::pop_heap(open.begin(), open.end(), [](auto& a, auto& b) { return a.first > b.first; });
+        const long long ck = open.back().second;
+        open.pop_back();
+        const Node c = nodes[ck];
+        expanded++;
+        const float ch = h(c);
+        if (ch < bestH) { bestH = ch; best = ck; }
+        if (c.x == g.x && c.z == g.z && std::abs(c.y - g.y) <= 1) { best = ck; break; }
+        static const int dirs[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        for (int d = 0; d < 8; d++) {
+            const int nx = c.x + dirs[d][0], nz = c.z + dirs[d][1];
+            if (d >= 4 && (!walkable(c.x + dirs[d][0], c.y, c.z) || !walkable(c.x, c.y, c.z + dirs[d][1]))) continue;
+            int ny = -999;
+            for (int dy = 1; dy >= -3; dy--) if (walkable(nx, c.y + dy, nz)) { ny = c.y + dy; break; }
+            if (ny == -999) continue;
+            if (ny > c.y && solid(c.x, c.y + 2, c.z)) continue;   // no hay espacio para saltar
+            const long long nk = key(nx, ny, nz);
+            const float nc = cost[ck] + (d >= 4 ? 1.41f : 1.f) + (ny > c.y ? 0.6f : 0.f);
+            auto it = cost.find(nk);
+            if (it != cost.end() && it->second <= nc) continue;
+            cost[nk] = nc; came[nk] = ck; nodes[nk] = {nx, ny, nz};
+            open.push_back({nc + h(nodes[nk]), nk});
+            std::push_heap(open.begin(), open.end(), [](auto& a, auto& b) { return a.first > b.first; });
+        }
+    }
+    std::vector<V3> out;
+    for (long long k = best; k != sk; ) {
+        const Node n = nodes[k];
+        out.push_back(V3(n.x + 0.5f, (float)n.y, n.z + 0.5f));
+        auto it = came.find(k);
+        if (it == came.end()) break;
+        k = it->second;
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+// sigue el camino hacia el jugador; devuelve la velocidad a usar
+V3 followPath(Ent& e, float speed) {
+    if (playerIdx < 0) return V3(0, 0, 0);
+    if (T - e.pathAt > 0.6) { e.path = findPath(e.pos, E[playerIdx].pos); e.pathAt = T; }
+    while (!e.path.empty()) {
+        V3 d = e.path.front() - e.pos; d.y = 0;
+        if (len(d) < 0.3f) { e.path.erase(e.path.begin()); continue; }
+        if (e.path.front().y > e.pos.y + 0.5f && e.ground) e.vel.y = 9.5f;   // subir un escalón saltando
+        return norm(d) * speed;
+    }
+    V3 d = E[playerIdx].pos - e.pos; d.y = 0;
+    return len(d) > 0.6f ? norm(d) * speed : V3(0, 0, 0);
+}
+
+std::string saveFile() {
+    std::string n;
+    for (char c : P.name) if (std::string("<>:\"/\\|?*").find(c) == std::string::npos) n += c;
+    return plat::documentsDir() + "/Partidas/" + (n.empty() ? "juego" : n) + ".json";
+}
 
 // ejecuta un bloque; true = hay que esperar al próximo cuadro
 bool exec(int i, Thread& th, const Block& b) {
@@ -307,6 +513,50 @@ bool exec(int i, Thread& th, const Block& b) {
         const bool ok = cmp == "<" ? a < c : (cmp == ">" ? a > c : std::fabs(a - c) < 1e-9);
         if (ok && !b.kids.empty()) th.st.push_back({&b.kids, 0, 1, false});
     }
+    else if (op == "ifelse") {
+        const std::vector<Block>& k = compare(b.args) ? b.kids : b.kids2;
+        if (!k.empty()) th.st.push_back({&k, 0, 1, false});
+    }
+    else if (op == "ifnear") { if (playerIdx >= 0 && len(E[playerIdx].pos - e.pos) < num(arg(0)) && !b.kids.empty()) th.st.push_back({&b.kids, 0, 1, false}); }
+    else if (op == "ifground") { if ((e.ground || e.still) && !b.kids.empty()) th.st.push_back({&b.kids, 0, 1, false}); }
+    else if (op == "ifwater") { if (water(e.pos.x, e.pos.y + height(e) * 0.4f, e.pos.z) && !b.kids.empty()) th.st.push_back({&b.kids, 0, 1, false}); }
+    else if (op == "ifchance") { if (rnd01() * 100 < num(arg(0)) && !b.kids.empty()) th.st.push_back({&b.kids, 0, 1, false}); }
+    else if (op == "until") { if (!compare(b.args)) { Thread::Frame f{&b.kids, 0, 1, false, &b}; th.st.push_back(f); if (b.kids.empty()) return true; } }
+    else if (op == "waituntil") { if (!compare(b.args)) { th.waitCond = &b; return true; } }
+    else if (op == "stopthis") { th.st.clear(); return true; }
+    else if (op == "send") pendingMsgs.push_back(arg(0));
+    else if (op == "calc") {
+        const double a = vars.count(arg(1)) ? vars[arg(1)] : num(arg(1)), c = num(arg(3));
+        const std::string o = arg(2);
+        double r = a + c;
+        if (o == "-") r = a - c;
+        else if (o == "*") r = a * c;
+        else if (o == "/") r = c != 0 ? a / c : 0;
+        else if (o == "%") r = c != 0 ? std::fmod(a, c) : 0;
+        vars[arg(0)] = r;
+    }
+    else if (op == "savegame") {
+        Json j = Json::object();
+        for (auto& [k, v] : vars) j[k] = v;
+        plat::makeDirs(plat::documentsDir() + "/Partidas");
+        plat::writeFile(saveFile(), j.dump(1));
+        msg = "Partida guardada"; msgUntil = T + 1.5;
+    }
+    else if (op == "loadgame") {
+        std::string t;
+        bool ok = false;
+        if (plat::readFile(saveFile(), t)) {
+            Json j = Json::parse(t, &ok);
+            if (ok) for (auto& [k, v] : vars) v = j[k].num(v);
+        }
+    }
+    else if (op == "path") { e.walk = V3(0, 0, 0); e.follow = -std::max(0.1f, (float)num(arg(0))); e.scriptMove = true; }
+    else if (op == "tpplayer") { if (playerIdx >= 0) { E[playerIdx].pos = V3((float)num(arg(0)), (float)num(arg(1)), (float)num(arg(2))); E[playerIdx].vel = V3(0, 0, 0); } }
+    else if (op == "heal") { e.hp += (float)num(arg(0)); if (e.player && vars.count("vidas")) vars["vidas"] += num(arg(0)); }
+    else if (op == "hurt") { if (e.player) { if (vars.count("vidas")) { vars["vidas"] -= num(arg(0)); if (vars["vidas"] <= 0) state = State::Lost; } } else damageEnt(i, (float)num(arg(0)), V3(0, 2, 0)); }
+    else if (op == "music") { if (!arg(0).empty()) plat::playMusic(P.filePath(arg(0))); }
+    else if (op == "stopmusic") plat::stopMusic();
+    else if (op == "slowmo") timeScale = std::clamp((float)num(arg(0)) / 100.f, 0.05f, 4.f);
     else if (op == "iftouch") {
         bool hit = false;
         for (int j = 0; j < (int)E.size() && !hit; j++)
@@ -351,7 +601,7 @@ bool exec(int i, Thread& th, const Block& b) {
     }
     else if (op == "ragdoll") { if (makeRagdoll(i, e.face * 2.f + V3(0, 2, 0))) { kill(i); return true; } }
     else if (op == "particles") burst(e.pos + V3(0, e.size * 0.5f, 0), colorNamed(arg(0)), 24, 4.f);
-    else if (op == "sound") sound::play(arg(0));
+    else if (op == "sound") sound::play(arg(0).find('/') != std::string::npos ? P.filePath(arg(0)) : arg(0));
     else if (op == "daytime") S.light = arg(0) == "noche" || arg(0) == "tarde" ? arg(0) : "dia";
     return false;
 }
@@ -360,9 +610,11 @@ void step(int i, Thread& th) {
     int budget = 400;
     while (th.running() && budget-- > 0) {
         if (T < th.waitUntil) return;
+        if (th.waitCond) { if (!compare(th.waitCond->args)) return; th.waitCond = nullptr; }
         Thread::Frame& fr = th.st.back();
         if (fr.pc >= fr.body->size()) {
             if (fr.forever) { fr.pc = 0; return; }              // da una vuelta por cuadro
+            if (fr.until) { if (compare(fr.until->args)) { th.st.pop_back(); continue; } fr.pc = 0; return; }
             if (fr.left > 1) { fr.left--; fr.pc = 0; return; }
             th.st.pop_back();
             continue;
@@ -527,6 +779,23 @@ void kill(int i) {
         }
 }
 
+// a un enemigo (o cualquier cosa) le quitan vida; si llega a 0, muere (como ragdoll si tiene huesos)
+void damageEnt(int j, float amount, V3 push) {
+    Ent& o = E[j];
+    if (!o.alive) return;
+    o.hp -= amount;
+    fire(j, "hit");
+    if (o.hp > 0) {
+        o.hurtUntil = T + 0.5; o.knockUntil = T + 0.2;
+        o.vel += V3(push.x, std::max(push.y, 3.f), push.z) * 0.6f;
+        return;
+    }
+    if (o.a && !o.a->deathSound.empty()) sound::play(o.a->deathSound.find('/') != std::string::npos ? P.filePath(o.a->deathSound) : o.a->deathSound);
+    makeRagdoll(j, push);
+    kill(j);
+    if (vars.count("puntos")) vars["puntos"] += 10;
+}
+
 void hurtPlayer(int from) {
     if (playerIdx < 0) return;
     Ent& p = E[playerIdx];
@@ -541,8 +810,9 @@ void hurtPlayer(int from) {
         d = len(d) > 0.01f ? norm(d) : V3(-p.face.x, 0, -p.face.z);
         p.vel.x = d.x * 7; p.vel.z = d.z * 7;
     }
+    fire(playerIdx, "hit");
     if (vars.count("vidas")) {
-        vars["vidas"] -= 1;
+        vars["vidas"] -= from >= 0 && E[from].a ? std::max(0.f, E[from].a->damage) : 1.f;
         if (vars["vidas"] <= 0) state = State::Lost;
     }
 }
@@ -557,6 +827,7 @@ bool keyNow(int k) { return plat::keyDown(k); }
 
 // ---------- un paso del juego ----------
 void update(float dt, const ui::Input& in) {
+    dt *= timeScale;
     T += dt;
     keyHit.clear();
     for (int k : WATCH) {
@@ -585,8 +856,9 @@ void update(float dt, const ui::Input& in) {
         }
         if (len(mv) > 1) mv = norm(mv);
         if (T > p.knockUntil) {
-            p.vel.x = mv.x * SPEED + p.walk.x;
-            p.vel.z = mv.z * SPEED + p.walk.z;
+            const float sp = p.a->speed > 0 ? p.a->speed : SPEED;
+            p.vel.x = mv.x * sp + p.walk.x;
+            p.vel.z = mv.z * sp + p.walk.z;
         }
         p.swim = water(p.pos.x, p.pos.y + height(p) * 0.4f, p.pos.z);
         if ((keyHit[plat::KEY_SPACE]) && p.ground) {
@@ -615,6 +887,14 @@ void update(float dt, const ui::Input& in) {
         }
     }
 
+    // "Enviar el mensaje": lo reciben todos los que tengan "Al recibir el mensaje"
+    for (int guard = 0; guard < 4 && !pendingMsgs.empty(); guard++) {
+        std::vector<std::string> msgs;
+        msgs.swap(pendingMsgs);
+        for (const std::string& m : msgs)
+            for (int i = 0; i < (int)E.size(); i++) if (E[i].alive) fire(i, "msg", m);
+    }
+
     // movimiento de todos
     const Ent* pl = playerIdx >= 0 && E[playerIdx].alive ? &E[playerIdx] : nullptr;
     for (int i = 0; i < (int)E.size(); i++) {
@@ -626,20 +906,24 @@ void update(float dt, const ui::Input& in) {
             continue;
         }
         if (!e.player) {
-            if (e.scriptMove) {
+            if (e.scriptMove && T < e.knockUntil) {
+            } else if (e.scriptMove) {
                 V3 v = e.walk;
                 if (e.follow > 0 && pl) { V3 d = pl->pos - e.pos; d.y = 0; if (len(d) > 0.3f) v = norm(d) * e.follow; else v = V3(0, 0, 0); }
+                if (e.follow < 0 && pl) v = followPath(e, -e.follow);
                 e.vel.x = v.x; e.vel.z = v.z;
                 if (e.fly || e.still) e.vel.y = v.y;
                 else if (v.y > 0 && e.ground) e.vel.y = v.y;
                 if (len(V3(v.x, 0, v.z)) > 0.01f) e.face = norm(V3(v.x, 0, v.z));
-            } else if (e.enemy) {
+            } else if (e.enemy && T >= e.knockUntil) {
                 V3 d = pl ? pl->pos - e.pos : V3(99, 0, 0); d.y = 0;
                 if (S.mode != "plataformas" && pl && len(d) < 7) {
-                    const V3 v = norm(d) * 1.9f;
-                    e.vel.x = v.x; e.vel.z = v.z; e.face = norm(d);
+                    const float sp = (e.a->speed > 0 ? e.a->speed : 1.5f) * 1.27f;
+                    const V3 v = e.fly ? norm(d) * sp : followPath(e, sp);   // busca el camino (rodea paredes y sube escalones)
+                    e.vel.x = v.x; e.vel.z = v.z;
+                    if (len(v) > 0.01f) e.face = norm(v);
                 } else {
-                    e.vel.x = e.patrol * 1.5f; e.vel.z = 0; e.face = V3(e.patrol, 0, 0);
+                    e.vel.x = e.patrol * (e.a->speed > 0 ? e.a->speed : 1.5f); e.vel.z = 0; e.face = V3(e.patrol, 0, 0);
                     if (e.fly) { if (std::fabs(e.pos.x - e.spawn.x) > 3) e.patrol = e.pos.x > e.spawn.x ? -1.f : 1.f; }
                     else if (e.ground && !solid((int)std::floor(e.pos.x + e.patrol * 0.5f), (int)std::floor(e.pos.y - 0.5f), (int)std::floor(e.pos.z))) e.patrol = -e.patrol;
                 }
@@ -654,6 +938,27 @@ void update(float dt, const ui::Input& in) {
             } else e.vel.y = std::max(e.vel.y - GRAV * dt, -30.f);
         }
         const bool side = moveEnt(e, e.vel * dt);
+        if (!tris.empty() && !e.projectile && !e.still) {
+            // la forma de los modelos: dos esferas (pies y cabeza)
+            const float r = std::max(0.22f, halfW(e)), hh = height(e);
+            for (int pass = 0; pass < 2; pass++) {
+                V3 fn, push;
+                V3 feet = e.pos + V3(0, r, 0);
+                if (sphereVsTris(feet, r, fn, &push)) {
+                    e.pos += push;
+                    if (fn.y > 0.55f) { e.ground = true; if (e.vel.y < 0) e.vel.y = 0; }
+                    else { const V3 n2 = norm(V3(push.x, 0, push.z)); if (len(V3(push.x, 0, push.z)) > 1e-5f) { const float vn = dot(e.vel, n2); if (vn < 0) e.vel = e.vel - n2 * vn; } }
+                }
+                V3 head = e.pos + V3(0, std::max(r, hh - r), 0);
+                V3 push2;
+                if (sphereVsTris(head, r, fn, &push2)) {
+                    e.pos += V3(push2.x, std::min(push2.y, 0.f), push2.z);
+                    if (push2.y < 0 && e.vel.y > 0) e.vel.y = 0;
+                }
+            }
+        }
+        if (e.ground && !e.wasGround && !e.th.empty()) fire(i, "land");
+        e.wasGround = e.ground;
         if (side && e.enemy && !e.scriptMove) e.patrol = -e.patrol;
         if (e.pos.y < -20) {
             if (e.player) {
@@ -723,12 +1028,12 @@ void update(float dt, const ui::Input& in) {
             if (o.enemy) {
                 // en plataformas se pisa al enemigo cayendo encima
                 if (S.mode == "plataformas" && p.vel.y < 0 && p.pos.y > o.pos.y + height(o) * 0.45f) {
-                    { V3 d = o.pos - p.pos; d.y = 0; makeRagdoll(j, (len(d) > 0.01f ? norm(d) : V3(1, 0, 0)) * 3.f + V3(0, 2, 0)); }
-                    kill(j); p.vel.y = 9;
+                    V3 d = o.pos - p.pos; d.y = 0;
+                    p.vel.y = 9;
                     sound::play("pisar");
                     burst(o.pos + V3(0, 0.3f, 0), hex(0xFFFFFF), 18, 3.5f);
-                    if (vars.count("puntos")) vars["puntos"] += 10;
-                } else hurtPlayer(j);
+                    damageEnt(j, 1, (len(d) > 0.01f ? norm(d) : V3(1, 0, 0)) * 3.f + V3(0, 2, 0));
+                } else if (T >= o.hurtUntil) hurtPlayer(j);
             } else if (k == Kind::Item) {
                 if (o.art == "moneda" && vars.count("monedas")) vars["monedas"] += 1;
                 if (o.art == "corazon" && vars.count("vidas")) vars["vidas"] += 1;
@@ -765,9 +1070,8 @@ void update(float dt, const ui::Input& in) {
             if (E[j].alive && E[j].enemy && overlap(E[i], E[j])) {
                 burst(E[j].pos + V3(0, 0.4f, 0), hex(0xFF9A3C), 26, 5.f);
                 sound::play("explosion");
-                makeRagdoll(j, norm(E[i].vel) * 7.f + V3(0, 3, 0));
-                kill(j); kill(i);
-                if (vars.count("puntos")) vars["puntos"] += 10;
+                damageEnt(j, std::max(1.f, E[i].a->damage), norm(E[i].vel) * 7.f + V3(0, 3, 0));
+                kill(i);
                 break;
             }
     }
@@ -854,6 +1158,9 @@ void game::start(const Project& p, const std::string& sceneId) {
     P = p;
     SPEED = P.cfg.speed; JUMP = P.cfg.jump; GRAV = P.cfg.gravity;
     shakeUntil = 0;
+    timeScale = 1;
+    pendingMsgs.clear();
+    plat::stopMusic();
     paused = false;
     vars.clear();
     for (const Var& v : P.vars) vars[v.name] = v.value;
@@ -921,7 +1228,7 @@ bool game::frame(float W, float H, const ui::Input& in) {
         const Ent& e = E[i];
         if (!e.alive || !e.visible) continue;
         if (e.player && S.mode == "primera") continue;
-        if (e.player && T < e.hurtUntil && std::fmod(T, 0.2) < 0.1) continue;   // parpadea al recibir daño
+        if (T < e.hurtUntil && std::fmod(T, 0.2) < 0.1) continue;   // parpadea al recibir daño
         Object o;
         o.asset = e.asset; o.pos = e.pos; o.art = e.art; o.size = e.size;
         if (e.body >= 0 && e.body < (int)PW.B.size()) {

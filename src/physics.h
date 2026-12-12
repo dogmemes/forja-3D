@@ -23,6 +23,7 @@ struct Body {
 class World {
 public:
     std::function<bool(int, int, int)> solid;   // ¿hay un bloque sólido en esta celda?
+    std::function<void(Particle&)> extra;      // choques con otras cosas (la forma de los modelos)
     std::vector<Particle> P;
     std::vector<Link> L;
     std::vector<Body> B;

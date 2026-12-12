@@ -52,3 +52,6 @@ std::string files::baseName(const std::string& path) {
     const size_t p = path.find_last_of("/\\");
     return p == std::string::npos ? path : path.substr(p + 1);
 }
+
+// para la música de los juegos exportados (plat_win.cpp)
+bool forjaReadPacked(const std::string& path, std::string& out) { return files::read(path, out); }

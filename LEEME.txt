@@ -1,4 +1,4 @@
-Forja 3D - editor de juegos 3D (versión 1.2)
+Forja 3D - editor de juegos 3D (versión 1.3)
 
 Abre Forja3D.exe. Tus juegos se guardan en Documentos\Forja 3D, cada uno en su carpeta.
 
@@ -44,3 +44,11 @@ Novedades 1.2:
 - Ragdolls: tus modelos con huesos caen como muñecos de trapo. Bloques "Caer como muñeco" y "Empujar".
 - Animación más fluida (huesos en la tarjeta de video) y cambios suaves entre animaciones.
 - Tiles con tu propia textura (arriba / lados / abajo). Ejemplo: ejemplos/cristal_*.png
+
+Novedades 1.3:
+- Más de 70 bloques: Si / si no, mensajes entre objetos, condiciones, operaciones, guardar y cargar partida,
+  buscar el camino, música, cámara lenta, curarse y quitarse vida.
+- Componentes del recurso: vida, daño, velocidad, sonido al morir, colisión con la forma del modelo.
+- Materiales PBR (relieve, metal, rugosidad, emisivo). Ejemplo: ejemplos/cofre_pbr.glb
+- Tus sonidos (.wav) y música (.mp3): en los bloques Sonar y Poner música, "+ Traer mi sonido".
+- Mapas grandes más rápidos (pedazos de 16x16x16).

@@ -1,5 +1,6 @@
 // Forja 3D — ver packager.h
 #include "packager.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -124,6 +125,18 @@ bool packager::importTexture(Project& p, const std::string& src, std::string& re
     return true;
 }
 
+bool packager::importSound(Project& p, const std::string& src, std::string& rel, std::string& err) {
+    const std::string e = files::ext(src);
+    if (e != ".wav" && e != ".mp3") { err = "Usa un sonido .wav (o música .mp3)"; return false; }
+    std::string bytes;
+    if (!plat::readFile(src, bytes)) { err = "No se pudo leer el sonido"; return false; }
+    plat::makeDirs(p.dir + "/sonidos");
+    rel = "sonidos/" + files::baseName(src);
+    if (!plat::writeFile(p.dir + "/" + rel, bytes)) { err = "No se pudo copiar al proyecto"; return false; }
+    if (std::find(p.sounds.begin(), p.sounds.end(), rel) == p.sounds.end()) p.sounds.push_back(rel);
+    return true;
+}
+
 bool packager::exportGame(const Project& p, std::string& outFile, std::string& err) {
     std::string exe;
     if (!plat::readFile(plat::selfPath(), exe)) { err = "No se pudo leer Forja 3D"; return false; }
@@ -132,6 +145,7 @@ bool packager::exportGame(const Project& p, std::string& outFile, std::string& e
     std::map<std::string, std::string> entries;
     Project copy = p;
     entries["proyecto.forja3d"] = copy.toJson().dump();
+    for (const std::string& snd : p.sounds) { std::string b; if (plat::readFile(p.dir + "/" + snd, b)) entries[snd] = b; }
     for (const Asset& a : p.assets)
         for (const std::string* t : {&a.texture, &a.textureTop, &a.textureBottom}) {
             std::string b;
